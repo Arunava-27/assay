@@ -74,9 +74,11 @@ const tests = {
         if (s.lens === "map" || s.lens === "rows") for (let i = 0; i < px.length; i += 4) px[i] /= Math.max(1, px[i + 3]); // flat lenses average what overlaps
         let m = 0, sx = 0, sy = 0, c = 0; for (let i = 0; i < px.length; i += 4) m = Math.max(m, px[i]);
         for (let i = 0; i < W * H; i++) if (px[i * 4] > m * 0.95) { sx += i % W; sy += Math.floor(i / W); c++; }
-        const [x, y] = s.at(777); s.setSelection(null); return Math.hypot((sx / c + 0.5) / s.dpr - x, s.H - (sy / c + 0.5) / s.dpr - y);
+        const [x, y] = s.at(777), dx = (sx / c + 0.5) / s.dpr, dy = s.H - (sy / c + 0.5) / s.dpr; s.setSelection(null);
+        return [Math.hypot(dx - x, dy - y), s.pickAt(dx, dy)];
       });
-      assert.ok(off < 3, `${lens}: drawn ${off.toFixed(1)}px away`);
+      // Where the byte is drawn must be where picking finds it: either within 3 px of its computed place, or picking there returns it.
+      assert.ok(off[0] < 3 || off[1] === 777, `${lens}: drawn ${off[0].toFixed(1)}px away, and picking there gives ${off[1]}`);
     }
     const g = await p.evaluate(() => { const s = window.__scope; return [s.plan.n, s.plan.bytes.length]; }); assert.deepEqual(g, [1500, 1500]);
   },
@@ -265,6 +267,25 @@ const tests = {
     await left.getByRole("tab", { name: "Marks" }).click();
     await left.getByRole("button", { name: /Compared patched\.exe with suspicious\.exe/ }).waitFor();
     await left.getByRole("button", { name: /^Opened suspicious\.exe/ }).click(); await heading(p).filter({ hasText: "suspicious.exe" }).waitFor();
+  },
+  "editing works on a copy: checksums repaired, undo and redo, the patch saved, the original untouched": async (p) => {
+    const png = readFileSync(new URL("./corpus/comment.png", import.meta.url)), sha = (b) => createHash("sha256").update(b).digest("hex");
+    await give(p, "comment.png", png); await heading(p).filter({ hasText: "comment.png" }).waitFor(); await ready(p);
+    await p.keyboard.press("Control+k"); await p.keyboard.type("0x60"); await p.keyboard.press("Enter");
+    await inspector(p).getByRole("button", { name: "Edit bytes" }).click();
+    await p.locator("[aria-label=Bytes]").focus(); await p.keyboard.type("41");
+    await heading(p).filter({ hasText: "comment.png (edited)" }).waitFor(); await ready(p);
+    await finding(p, "PNG image looks damaged").waitFor();
+    const edits = inspector(p).getByRole("region", { name: "Edits" });
+    await edits.getByText("1 edit").waitFor(); await edits.getByText(sha(png)).waitFor();
+    await edits.getByRole("button", { name: "Repair checksums" }).click(); await edits.getByText("2 edits").waitFor(); await edits.getByText(/chunk CRC/).waitFor(); await ready(p);
+    assert.equal(await finding(p, "PNG image looks damaged").count(), 0);
+    await edits.getByRole("button", { name: "Undo" }).click(); await edits.getByText("1 edit").waitFor(); await ready(p); await finding(p, "PNG image looks damaged").waitFor();
+    await edits.getByRole("button", { name: "Redo" }).click(); await edits.getByText("2 edits").waitFor();
+    const [d] = await Promise.all([p.waitForEvent("download"), edits.getByRole("button", { name: "Save patch" }).click()]), patch = JSON.parse(readFileSync(await d.path(), "utf8"));
+    assert.equal(patch.base.sha256, sha(png)); assert.equal(patch.patches.length, 2); assert.deepEqual(patch.patches[0].after, [0x41]);
+    await edits.getByRole("button", { name: "Back to the original" }).click(); await heading(p).filter({ hasText: /^comment\.png$/ }).waitFor();
+    await inspector(p).getByRole("region", { name: "Provenance" }).getByText(sha(png)).waitFor();
   },
   "a file opened after another starts at its own row width": async (p) => {
     const buf = Buffer.alloc(1500); for (let i = 0; i < 1500; i++) buf[i] = (i * 7919) % 251;

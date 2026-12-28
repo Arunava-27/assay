@@ -79,6 +79,16 @@ A sandbox does run files. Set `ASSAY_SANDBOX_URL` to a CAPE server in an isolate
 - PNG and BMP pictures are checked for data in the lowest bit of their colour values. EXIF (camera, software, time, GPS) and PNG text chunks are shown with the picture's details. WAV files show a spectrogram.
 - Hex searches (`de ad be ef`) match exactly; text searches match either case.
 
+## Editing without touching the evidence
+
+The original bytes are never changed. The first edit makes a working copy, a new layer whose record is the list of patches applied to the original; it is rebuilt from the untouched original after every change.
+
+- **Edit bytes** in the Bytes tab: type two hex digits to overwrite the byte at the cursor, Insert to insert a zero byte, Delete to remove the byte or selection. With editing on, the Values tab flips single bits.
+- **Replace** in the Treat tab: every match of text (either case) or hex (exactly), as one patch each.
+- The **Edits** panel shows each patch, before and after side by side, and the SHA-256 before and after. Undo and redo (`Ctrl+Z`, `Ctrl+Shift+Z`), **Compare with the original**, **Back to the original**.
+- **Repair checksums** recomputes what an edit broke: PNG chunk CRCs, DEX checksum and SHA-1 signature, U-Boot data and header CRCs, GPT array and header CRCs, and the PE header checksum when one is set. Each repair is a patch you can see and undo.
+- **Save file** writes the edited bytes. **Save patch** writes the patches as JSON with the SHA-256 of the file they were made for; **Apply a patch file** refuses any other file. Each patch checks the bytes it replaces before it applies.
+
 ## Views that stay in step
 
 Every view works on one selection: the five lenses, the core sample, the structure tree, the hex and bit view, the picture and the spectrogram.

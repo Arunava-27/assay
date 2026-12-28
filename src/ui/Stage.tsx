@@ -60,8 +60,9 @@ export function Stage() {
       if (sc.plan && c > 0 && !sc.moving && !s.playing) { const [x, y, ok] = sc.at(Math.min(sc.plan.n - 1, Math.floor(c / sc.plan.stride))), z = Math.max(9, sc.cellPx() + 5); d.style.opacity = ok ? "1" : "0"; d.style.width = d.style.height = `${z}px`; d.style.transform = `translate(${x - z / 2}px,${y - z / 2}px)`; } else d.style.opacity = "0";
     };
     const un = useStore.subscribe((s, o) => {
-      if (s.active !== shown) { if (!s.active) { shown = ""; } else load(true); }
       const c = s.specimens.find((x) => x.id === s.active), p = o.specimens.find((x) => x.id === s.active);
+      if (s.active !== shown) { if (!s.active) { shown = ""; } else load(true); }
+      else if (c && p && c.bytes !== p.bytes) load(false); // an edit rebuilt this layer's bytes
       if (c?.analysis && c.analysis !== p?.analysis) sc.setAnalysis(c.analysis);
       if (s.width !== o.width || s.lead !== o.lead || s.fold !== o.fold) sc.setRows(s.width, s.lead, s.fold);
       if (s.selection !== o.selection) sc.setSelection(s.selection);

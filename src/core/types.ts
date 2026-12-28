@@ -15,6 +15,7 @@ export type Derivation = { start: number; end: number } & (
   | { op: "decode"; codec: Codec }
   | { op: "rot"; n: number }
   | { op: "lsb"; channels: Channels } /* the lowest bit of each colour value of the image in start..end */
+  | { op: "patch"; patches: { at: number; before: number[]; after: number[]; why?: string }[] } /* edits, applied in order to a copy */
 );
 export type Codec = "base64" | "base32" | "base85" | "hex" | "binary" | "url" | "rot47" | "reverse";
 export type Channels = "rgb" | "bgr" | "r" | "g" | "b" | "rgba";

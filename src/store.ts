@@ -7,6 +7,7 @@ import { findAll, isHexPattern, parsePattern, type Op } from "./core/decode";
 import { derive, deriveSync, explain, type Derivation } from "./core/derive";
 import type { Lens } from "./core/layout";
 import { diff, type Diff } from "./core/diff";
+import { applyPatches, fromPatchFile, repairs, replaceAll, toPatchFile, type Patch } from "./core/patch";
 import { sameBytes, type Hashes } from "./core/hash";
 import { Jobs, type Port } from "./core/jobs";
 import { repeatedBlocks } from "./core/repeats";
@@ -28,7 +29,7 @@ interface Prefs { lens: Lens; color: ColorMode; leftW: number; rightW: number; c
 interface State extends Prefs {
   specimens: Specimen[]; active: string | null; selection: Selection | null; hover: number; cursor: number; focus: [number, number] | null;
   width: number; lead: number; fold: boolean; phase: number; bgr: boolean; treat: Treat | null; lasso: boolean; playing: { start: number; end: number; rate: number } | null; playAt: number;
-  history: Moment[]; compare: { self: string; other: string; diff: Diff } | null;
+  history: Moment[]; editing: boolean; redo: Record<string, Patch[]>; compare: { self: string; other: string; diff: Diff } | null;
   marks: Mark[]; fly: { start: number; end: number; home?: boolean; tick: number }; palette: string | null; picker: boolean; toast: { text: string; bad?: boolean; tick: number } | null; help: boolean;
 }
 
@@ -43,7 +44,7 @@ const store = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.st
 
 export const useStore = create<State>(() => ({
   ...saved(), specimens: [], active: null, selection: null, hover: -1, cursor: 0, focus: null, width: 64, lead: 0, fold: true, phase: 0, bgr: false, treat: null, lasso: false,
-  playing: null, playAt: -1, history: [], compare: null, marks: [], fly: { start: 0, end: 0, tick: 0 }, palette: null, picker: false, toast: null, help: false,
+  playing: null, playAt: -1, history: [], editing: false, redo: {}, compare: null, marks: [], fly: { start: 0, end: 0, tick: 0 }, palette: null, picker: false, toast: null, help: false,
 }));
 const set = useStore.setState, get = useStore.getState;
 useStore.subscribe((s, o) => {
@@ -219,6 +220,71 @@ export function showRepeats(start: number, end: number, size = 16) {
   for (const o of hits) m.fill(1, o, o + size);
   selectMask(m, `Repeated ${size}-byte blocks`, hits);
   say(`${r.copies.toLocaleString("en")} copies of ${r.groups.length.toLocaleString("en")} blocks. The most common appears ${r.groups[0].length} times.`);
+}
+
+/** Edits make a working copy: a child layer whose record is the list of patches applied to its parent. Later edits extend that
+ *  list, and the layer is rebuilt from the untouched parent each time. */
+export function editBytes(patches: Patch[], keepRedo = false) {
+  const s = current();
+  if (!s || !patches.length) return;
+  if (s.from?.op !== "patch") {
+    let bytes: Uint8Array;
+    try { bytes = applyPatches(s.bytes, patches); } catch (e) { return say(e instanceof Error ? e.message : String(e), true); }
+    const cur = get().cursor;
+    open(`${s.name} (edited)`, bytes, s.id, { op: "patch", patches, start: 0, end: s.bytes.length });
+    set({ cursor: cur });
+    return;
+  }
+  rebuild(s, [...s.from.patches, ...patches], keepRedo);
+}
+function rebuild(s: Specimen, patches: Patch[], keepRedo: boolean) {
+  const parent = get().specimens.find((x) => x.id === s.parent);
+  if (!parent || s.from?.op !== "patch") return;
+  let bytes: Uint8Array;
+  try { bytes = applyPatches(parent.bytes, patches); } catch (e) { return say(e instanceof Error ? e.message : String(e), true); }
+  jobs.cancel(s.id);
+  patch(s.id, { bytes, from: { ...s.from, patches }, status: "reading", analysis: undefined, hashes: undefined, stage: undefined });
+  if (!keepRedo) set((o) => ({ redo: { ...o.redo, [s.id]: [] } }));
+  jobs.add({ id: s.id, bytes, name: s.name });
+}
+export function undoEdit() {
+  const s = current();
+  if (s?.from?.op !== "patch" || !s.from.patches.length) return say("There is no edit to undo.", true);
+  const last = s.from.patches.at(-1)!;
+  set((o) => ({ redo: { ...o.redo, [s.id]: [...(o.redo[s.id] ?? []), last] } }));
+  rebuild(s, s.from.patches.slice(0, -1), true);
+  log(`Undid an edit to ${s.name}`);
+}
+export function redoEdit() {
+  const s = current(), r = s ? get().redo[s.id] ?? [] : [];
+  if (!s || !r.length) return say("There is no edit to redo.", true);
+  set((o) => ({ redo: { ...o.redo, [s.id]: r.slice(0, -1) } }));
+  editBytes([r.at(-1)!], true);
+}
+export function repairChecksums() {
+  const s = current();
+  if (!s?.analysis) return say("Wait for the analysis to finish, then repair.", true);
+  const fix = repairs(s.bytes, s.analysis);
+  if (!fix.length) return say("Every checksum Assay can check is already right.");
+  editBytes(fix); log(`Repaired ${fix.length} checksum${fix.length === 1 ? "" : "s"} in ${s.name}`); say(`Repaired: ${fix.map((x) => x.why).join(", ")}`);
+}
+export function replaceScope(find: string, by: string) {
+  const s = current();
+  if (!s) return;
+  const bytes = isHexPattern(by) ? (parsePattern(by) ?? []).map((x) => x ?? 0) : [...new TextEncoder().encode(by)], ps = replaceAll(s.bytes, find, bytes);
+  if (!ps.length) return say(`No match for ${find} in ${s.name}.`, true);
+  editBytes(ps); log(`Replaced ${ps.length} match${ps.length === 1 ? "" : "es"} of “${find}” in ${s.name}`); say(`${ps.length} replaced`);
+}
+export function savePatch() {
+  const s = current(), parent = s && get().specimens.find((x) => x.id === s.parent);
+  if (s?.from?.op !== "patch" || !parent) return say("This layer has no edits to save.", true);
+  download(toPatchFile(parent.bytes, s.from.patches, parent.name), `${parent.name}.patch.json`); log(`Saved the patch for ${parent.name}`);
+}
+export function applyPatchFile(text: string) {
+  const s = current();
+  if (!s) return;
+  if (s.from?.op === "patch") return say("This layer already has edits. Go to the original, then apply the patch.", true);
+  try { editBytes(fromPatchFile(text, s.bytes)); log(`Applied a patch to ${s.name}`); } catch (e) { say(e instanceof Error ? e.message : String(e), true); }
 }
 
 /** Adds to the history. Everything that changes what is open, or finds something, says so here. */

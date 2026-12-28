@@ -13,7 +13,7 @@ import { spectrogram, wavSamples } from "../core/spectrum";
 import { bruteXor, cribXor } from "../core/ctf";
 import { entropyOf, histogram } from "../core/stats";
 import { CLASS_COLOR } from "../palette";
-import { activate, addMark, openNested, reveal, decodeScope, saveRecipe, solveScope, cut, decode64, decompress, peel, save, scope, say, select, step, useCurrent, useStore, type Tab } from "../store";
+import { activate, addMark, compareWith, editBytes, openNested, redoEdit, repairChecksums, replaceScope, savePatch, undoEdit, reveal, decodeScope, saveRecipe, solveScope, cut, decode64, decompress, peel, save, scope, say, select, step, useCurrent, useStore, type Tab } from "../store";
 import { IconBtn, Tabs } from "./bits";
 
 const set = useStore.setState;
@@ -58,6 +58,7 @@ export function Right() {
         <Picture />
         <Spectrogram />
         {fields.length > 0 && <dl className="mt-2.5 grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5 border-t border-line pt-2.5 text-[12px]">{fields.map((f) => <div key={f.name} className="contents"><dt className="text-mute">{f.name}</dt><dd className="truncate text-right text-bone">{f.at !== undefined ? <button className="underline decoration-edge underline-offset-3 hover:decoration-bone" onClick={() => select(f.at!, f.at! + (f.size ?? 1), f.name, true)}>{f.value}</button> : f.value}</dd></div>)}</dl>}
+        <Edits />
         <CompareBox />
         <Context />
         {!sel && <Provenance />}
@@ -73,6 +74,22 @@ const HASH_NAMES = [["md5", "MD5"], ["sha1", "SHA-1"], ["sha256", "SHA-256"], ["
 function HashList({ h }: { h: Hashes }) {
   const copy = (name: string, v: string) => navigator.clipboard?.writeText(v).then(() => say(`Copied the ${name}`), () => say("This browser would not allow copying.", true));
   return <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">{HASH_NAMES.map(([k, name]) => <div key={k} className="contents"><dt className="text-mute">{name}</dt><dd className="min-w-0"><button onClick={() => copy(name, h[k])} title={`Copy the ${name}`} className="mono break-all text-left leading-[1.5] text-ink hover:text-bone">{h[k]}</button></dd></div>)}</dl>;
+}
+
+/** An edited layer's patches, before and after side by side, with the hashes either side of them. */
+function Edits() {
+  const spec = useCurrent()!, parent = useStore((s) => s.specimens.find((x) => x.id === spec.parent)), redo = useStore((s) => s.redo[spec.id]?.length ?? 0);
+  if (spec.from?.op !== "patch" || !parent) return null;
+  const ps = spec.from.patches, hx = (b: number[]) => b.slice(0, 12).map((x) => x.toString(16).padStart(2, "0")).join(" ") + (b.length > 12 ? " …" : "") || "nothing";
+  return <section aria-label="Edits" className="mt-2.5 border-t border-line pt-2.5 text-[12px]">
+    <div className="flex flex-wrap items-center gap-1.5"><span className="mr-auto text-bone">{ps.length} edit{ps.length === 1 ? "" : "s"}</span>
+      <button className="btn !h-6 !px-2 text-[11.5px]" disabled={!ps.length} onClick={undoEdit}>Undo</button><button className="btn !h-6 !px-2 text-[11.5px]" disabled={!redo} onClick={redoEdit}>Redo</button>
+      <button className="btn !h-6 !px-2 text-[11.5px]" onClick={repairChecksums}>Repair checksums</button></div>
+    <div className="mt-1.5 max-h-36 overflow-y-auto">{ps.slice(-200).map((p, i) => <button key={i} onClick={() => select(p.at, p.at + Math.max(1, p.after.length), p.why ?? "Edit", true)} className="row mono grid w-full grid-cols-[52px_1fr_1fr] gap-2 rounded-[3px] px-1 text-left"><span className="text-faint">{hex(p.at)}</span><span className="truncate text-mute line-through decoration-edge">{hx(p.before)}</span><span className="truncate text-bone">{hx(p.after)}</span>{p.why && <span className="col-span-3 -mt-0.5 font-sans text-[11px] text-faint">{p.why}</span>}</button>)}</div>
+    <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3"><dt className="text-mute">Before</dt><dd className="mono break-all text-ink">{parent.hashes?.sha256 ?? "…"}</dd><dt className="text-mute">After</dt><dd className="mono break-all text-ink">{spec.hashes?.sha256 ?? "working it out"}</dd></dl>
+    <div className="mt-1.5 flex flex-wrap gap-1.5"><button className="btn !h-6 !px-2 text-[11.5px]" onClick={() => save("bytes")}>Save file</button><button className="btn !h-6 !px-2 text-[11.5px]" onClick={savePatch}>Save patch</button>
+      <button className="btn !h-6 !px-2 text-[11.5px]" onClick={() => compareWith(parent.id)}>Compare with the original</button><button className="btn !h-6 !px-2 text-[11.5px]" onClick={() => activate(parent.id)}>Back to the original</button></div>
+  </section>;
 }
 
 /** The comparison with another layer, while it lasts. The differing bytes are the selection, so every view shows them. */
@@ -164,10 +181,29 @@ function Hex() {
   useEffect(() => { const row = Math.floor(cursor / cols); setTop((t) => (row >= t && row < t + vis - 1 ? t : Math.max(0, Math.min(last, row - 2)))); }, [cursor, cols, spec.id]);
   useEffect(() => { const el = ref.current!, w = (e: WheelEvent) => { e.preventDefault(); setTop((t) => Math.max(0, Math.min(last, t + Math.sign(e.deltaY) * Math.max(1, Math.round(Math.abs(e.deltaY) / RH))))); }; el.addEventListener("wheel", w, { passive: false }); return () => el.removeEventListener("wheel", w); }, [last]);
   const drag = (e: React.PointerEvent) => { const r = e.currentTarget.getBoundingClientRect(); go(((e.clientY - r.top) / r.height) * last); };
+  const editing = useStore((s) => s.editing), [pending, setPending] = useState<number | null>(null);
+  const remove = () => { const s = sel && !sel.mask ? [sel.start, sel.end] : [cursor, cursor + 1]; editBytes([{ at: s[0], before: Array.from(spec.bytes.subarray(s[0], s[1])), after: [], why: "Delete" }]); };
+  /** Two hex digits replace the byte at the cursor, then the cursor moves on. */
+  const type = (e: React.KeyboardEvent) => {
+    if (!editing) return false;
+    if (/^[0-9a-f]$/i.test(e.key)) {
+      const v = parseInt(e.key, 16);
+      if (pending === null) setPending(v);
+      else { setPending(null); if (cursor < spec.bytes.length) { editBytes([{ at: cursor, before: [spec.bytes[cursor]], after: [(pending << 4) | v], why: "Typed" }]); set({ cursor: cursor + 1 }); } }
+      return true;
+    }
+    if (e.key === "Insert") { editBytes([{ at: cursor, before: [], after: [0], why: "Insert" }]); return true; }
+    if (e.key === "Delete") { remove(); return true; }
+    return false;
+  };
   return (
     <div className="flex h-full flex-col">
-      <div role="radiogroup" aria-label="Show bytes as" className="flex shrink-0 justify-end gap-0.5 px-2 pt-1.5 text-[11.5px]">{([["hex", "Hex"], ["bits", "Bits"]] as const).map(([k, t]) => <button key={k} role="radio" aria-checked={radix === k} onClick={() => set({ radix: k })} className={`h-5 rounded-[3px] px-1.5 font-medium ${radix === k ? "bg-press text-bone" : "text-mute hover:text-bone"}`}>{t}</button>)}</div>
-      <div ref={ref} tabIndex={0} role="group" aria-label="Bytes" className="mono relative min-h-0 flex-1 select-none overflow-hidden pl-3 pt-0.5 leading-[19px]" onKeyDown={(e) => { const d = { ArrowDown: 1, ArrowUp: -1, PageDown: vis, PageUp: -vis, Home: -1e9, End: 1e9 }[e.key]; if (d) { e.preventDefault(); e.stopPropagation(); go(top + d); } }} onPointerLeave={() => set({ hover: -1 })}>
+      <div className="flex shrink-0 items-center gap-1 px-2 pt-1.5 text-[11.5px]">
+        <button aria-pressed={editing} onClick={() => set({ editing: !editing })} className={`h-5 rounded-[3px] px-1.5 font-medium ${editing ? "bg-bone text-[#14150f]" : "text-mute hover:text-bone"}`} title="Type hex to overwrite, Insert to insert a zero byte, Delete to remove bytes. The original is never changed.">Edit bytes</button>
+        {editing && <><button className="h-5 rounded-[3px] px-1.5 text-mute hover:text-bone" onClick={() => editBytes([{ at: cursor, before: [], after: [0], why: "Insert" }])}>Insert</button><button className="h-5 rounded-[3px] px-1.5 text-mute hover:text-bone" onClick={remove}>Delete</button>{pending !== null && <span className="mono text-bone">{pending.toString(16)}_</span>}</>}
+        <div role="radiogroup" aria-label="Show bytes as" className="ml-auto flex gap-0.5">{([["hex", "Hex"], ["bits", "Bits"]] as const).map(([k, t]) => <button key={k} role="radio" aria-checked={radix === k} onClick={() => set({ radix: k })} className={`h-5 rounded-[3px] px-1.5 font-medium ${radix === k ? "bg-press text-bone" : "text-mute hover:text-bone"}`}>{t}</button>)}</div>
+      </div>
+      <div ref={ref} tabIndex={0} role="group" aria-label="Bytes" className="mono relative min-h-0 flex-1 select-none overflow-hidden pl-3 pt-0.5 leading-[19px]" onKeyDown={(e) => { if (type(e)) { e.preventDefault(); e.stopPropagation(); return; } const d = { ArrowDown: 1, ArrowUp: -1, PageDown: vis, PageUp: -vis, Home: -1e9, End: 1e9 }[e.key]; if (d) { e.preventDefault(); e.stopPropagation(); go(top + d); } }} onPointerLeave={() => set({ hover: -1 })}>
         {Array.from({ length: Math.min(vis, total - top) }, (_, k) => { const at = (top + k) * cols, idx = Array.from({ length: Math.min(cols, spec.bytes.length - at) }, (_, i) => at + i);
           const cls = (i: number) => (i === cursor ? "bg-bone text-base" : i === hover ? "bg-edge text-bone" : sel && (sel.mask ? sel.mask[i] : i >= sel.start && i < sel.end) ? "bg-press text-bone" : val(i) === 0 ? "text-edge" : "text-mute");
           return <div key={at} className="flex h-[19px]"><span className="w-[62px] shrink-0 text-faint">{at.toString(16).toUpperCase().padStart(6, "0")}</span><span className="flex">{idx.map((i) => <span key={i} data-at={i} onPointerEnter={() => set({ hover: i })} onClick={() => set({ cursor: i })} className={`cursor-default text-center ${cls(i)}`} style={{ width: cw }}>{bits ? (() => { const t = val(i).toString(2).padStart(8, "0"); return <span className="text-[9.5px]">{t.slice(0, 4)}<span className="ml-[3px]">{t.slice(4)}</span></span>; })() : val(i).toString(16).padStart(2, "0")}</span>)}</span>{!bits && <span className="absolute flex" style={{ left: 86 + cols * cw }}>{idx.map((i) => { const v = val(i); return <span key={i} onPointerEnter={() => set({ hover: i })} onClick={() => set({ cursor: i })} className={`w-[8.5px] text-center ${cls(i)}`}>{v > 32 && v < 127 ? String.fromCharCode(v) : "·"}</span>; })}</span>}</div>; })}
@@ -180,6 +216,7 @@ function Hex() {
 /** The bytes at the cursor read as numbers, text and times. A row selects the bytes it read. */
 function Values() {
   const spec = useCurrent()!, cursor = useStore((s) => s.cursor), le = useStore((s) => s.le), val = useShown(), n = spec.bytes.length;
+  const editing = useStore((s) => s.editing);
   const view = Uint8Array.from({ length: Math.max(0, Math.min(8, n - cursor)) }, (_, i) => val(cursor + i)), rows = interpret(view, 0, le), addr = spec.analysis ? toAddress(spec.analysis, cursor) : null;
   const pick = (name: string, size: number) => select(cursor, Math.min(n, cursor + size), `${name} at ${hex(cursor)}`);
   return (
@@ -188,6 +225,7 @@ function Values() {
         <div role="radiogroup" aria-label="Byte order" className="flex rounded-[4px] border border-line p-0.5">{([[true, "Little endian", "Little"], [false, "Big endian", "Big"]] as const).map(([v, name, t]) => <button key={name} role="radio" aria-checked={le === v} aria-label={name} title={`${name}: the ${v ? "first" : "last"} byte is the smallest`} onClick={() => set({ le: v })} className={`h-5 rounded-[3px] px-2 font-medium ${le === v ? "bg-bone text-[#14150f]" : "text-mute hover:text-bone"}`}>{t}</button>)}</div></div>
       <table className="w-full border-collapse"><tbody>
         {addr && <tr className="border-b border-line"><td className="py-1 pr-3 text-mute">Address</td><td className="mono py-1 text-right text-bone">{hex(addr.addr)} in {addr.section}</td></tr>}
+        {editing && cursor < n && <tr><td className="py-1 pl-1 pr-3 text-mute">Flip a bit</td><td className="py-1 text-right">{Array.from({ length: 8 }, (_, k) => 7 - k).map((k) => <button key={k} aria-label={`Bit ${k}`} onClick={() => editBytes([{ at: cursor, before: [spec.bytes[cursor]], after: [spec.bytes[cursor] ^ (1 << k)], why: `Flip bit ${k}` }])} className={`mono ml-0.5 w-4 rounded-[2px] ${(spec.bytes[cursor] >> k) & 1 ? "bg-bone text-[#14150f]" : "bg-press text-mute"}`}>{(spec.bytes[cursor] >> k) & 1}</button>)}</td></tr>}
         {rows.map((r) => <tr key={r.name} onClick={r.value === null ? undefined : () => pick(r.name, r.size)} onMouseEnter={() => set({ focus: [cursor, cursor + r.size] })} onMouseLeave={() => set({ focus: null })} className={r.value === null ? "" : "row cursor-pointer"}><td className="py-[3px] pl-1 pr-3 text-mute">{r.name}</td><td className={`mono truncate py-[3px] pr-1 text-right ${r.value === null ? "text-faint" : "text-bone"}`}>{r.value ?? "—"}</td></tr>)}
       </tbody></table>
     </div>
@@ -223,6 +261,7 @@ function TreatPanel() {
       <div className="flex flex-wrap gap-2">{(["base32", "base85", "hex", "binary", "url", "rot13", "rot47", "reverse"] as const).map((c) => <button key={c} className="btn" onClick={() => decodeScope(c)}>{c === "rot13" ? "ROT13" : c === "rot47" ? "ROT47" : c === "url" ? "URL" : c}</button>)}</div>
       <button className="btn main mt-3 w-full" onClick={solveScope} title="Tries chains of decodings and decompressions, six steps deep, until a flag appears">Solve: look for a flag</button>
       <XorTools />
+      <ReplaceTool />
     </div>
   );
 }
@@ -300,6 +339,14 @@ function Rules() {
       </div>}
     </div>
   );
+}
+
+/** Search and replace, as edits on a working copy. Hex such as "de ad" matches exactly; text matches either case. */
+function ReplaceTool() {
+  const [f, setF] = useState(""), [r, setR] = useState("");
+  return <><h3 className="mb-2 mt-5 font-medium text-bone">Replace</h3>
+    <div className="flex flex-col gap-1.5"><input className="field" aria-label="Find" placeholder="Find: text, or hex such as de ad" value={f} onChange={(e) => setF(e.target.value)} />
+      <div className="flex gap-1.5"><input className="field" aria-label="Replace with" placeholder="Replace with" value={r} onChange={(e) => setR(e.target.value)} /><button className="btn" disabled={!f} onClick={() => replaceScope(f, r)}>Replace all</button></div></div></>;
 }
 
 /** One key byte. Drag up and down, scroll, or use the arrow keys. */

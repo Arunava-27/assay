@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { size } from "../core/analyse";
 import { LENSES } from "../core/layout";
-import { activate, addMark, clear, cut, listen, replayRecipe, openFiles, openSample, resetView, SAMPLES, scope, step, useCurrent, useStore, type Specimen } from "../store";
+import { activate, addMark, applyPatchFile, clear, cut, listen, redoEdit, replayRecipe, undoEdit, openFiles, openSample, resetView, SAMPLES, scope, step, useCurrent, useStore, type Specimen } from "../store";
 import { Grip, Icon, IconBtn } from "./bits";
 import { Core } from "./Core";
 import { Left } from "./Left";
@@ -11,7 +11,7 @@ import { Right } from "./Right";
 import { Stage } from "./Stage";
 
 const set = useStore.setState, mac = /Mac|iP/.test(navigator.platform), mod = mac ? "⌘" : "Ctrl+";
-const KEYS: [string, string][] = [["1 to 5", "Switch lens"], [`${mod}K or /`, "Search and commands"], ["L, or Shift + drag", "Lasso bytes in any lens"], ["Click, double-click", "Select a region, fly to it"], ["Drag, scroll", "Move or turn, zoom"], ["Space", "Listen"], ["N, Shift+N", "Next and previous match"], ["M", "Mark the selection"], ["O", "Open the selection as a layer"], ["[ and ]", "Side panels"], ["0", "Reset the view"], ["Esc", "Clear"]];
+const KEYS: [string, string][] = [["1 to 5", "Switch lens"], [`${mod}K or /`, "Search and commands"], ["L, or Shift + drag", "Lasso bytes in any lens"], ["Click, double-click", "Select a region, fly to it"], ["Drag, scroll", "Move or turn, zoom"], ["Space", "Listen"], ["N, Shift+N", "Next and previous match"], ["M", "Mark the selection"], [`${mod}Z, ${mod}Shift+Z`, "Undo and redo an edit"], ["O", "Open the selection as a layer"], ["[ and ]", "Side panels"], ["0", "Reset the view"], ["Esc", "Clear"]];
 
 function Modal({ title, onClose, children, wide }: { title: string; onClose?: () => void; children: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -48,6 +48,7 @@ export function App() {
       const s = useStore.getState(), t = e.target as HTMLElement, typing = /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName);
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); set({ palette: s.palette === null ? "" : null }); return; }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "o") { e.preventDefault(); set({ picker: true }); return; }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && !typing) { e.preventDefault(); if (e.shiftKey) redoEdit(); else undoEdit(); return; }
       if (e.key === "Escape") { if (s.palette !== null) set({ palette: null }); else if (s.help) set({ help: false }); else if (s.picker && s.specimens.length) set({ picker: false }); else if (typing) t.blur(); else clear(); return; }
       if (typing || e.metaKey || e.ctrlKey || e.altKey || s.palette !== null || s.picker || s.help) return;
       if (e.key === " " && t.tagName === "BUTTON") return;
@@ -68,6 +69,7 @@ export function App() {
         <div className="flex min-w-0 flex-1 flex-col"><Stage /><Core /></div>
         {rightOpen && <aside aria-label="Inspector" className={`${side} border-l border-line max-[899px]:right-0`} style={{ width: rightW }}><Grip axis="x" label="Resize the inspector" className="-left-1" onMove={(d) => set((s) => ({ rightW: clamp(s.rightW - d, 330, 680) }))} /><Right /></aside>}
       </main>
+      <input type="file" hidden accept=".json,application/json" data-testid="patch-file" aria-label="Patch to apply" onChange={(e) => { const f = e.target.files?.[0]; if (f) void f.text().then(applyPatchFile); e.target.value = ""; }} />
       <input type="file" hidden accept=".json,application/json" data-testid="recipe" aria-label="Recipe to replay" onChange={(e) => { const f = e.target.files?.[0]; if (f) void f.text().then(replayRecipe); e.target.value = ""; }} />
       <AnimatePresence>
         {picker && <Picker key="p" />}
