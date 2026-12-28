@@ -1,5 +1,6 @@
 import { guessXor, keyText } from "./decode";
 import { carve } from "./parse";
+import { repeatedBlocks } from "./repeats";
 import { entropyBlocks, entropyOf, findPeriod, histogram, segment } from "./stats";
 import { BLOCK, KINDS, type Analysis, type Confidence, type Finding, type Module, type Part, type Region } from "./types";
 
@@ -66,6 +67,8 @@ function discover(b: Uint8Array, regions: Region[], parts: Part[], whole: boolea
         add({ title: "Hidden with a repeating key", detail: `XOR key ${keyText(g.key)} turns this into readable text`, start: r.start, end: r.end, action: { do: "xor", key: g.key }, label: "Try the key", confidence: share >= 0.98 ? "high" : "medium", method: "Key search", evidence: `With this key, ${Math.floor(share * 100)}% of the bytes are readable text.` });
         continue;
       }
+      const e = ecb(b, r);
+      if (e) { add(e); continue; }
     }
     if (r.kind === "signal" || r.kind === "data") {
       const p = findPeriod(b, r.start, r.end);
@@ -73,6 +76,18 @@ function discover(b: Uint8Array, regions: Region[], parts: Part[], whole: boolea
     }
   }
   return findings.slice(0, 200);
+}
+
+/** Copies of 16-byte blocks among blocks that otherwise look random: the trace a block cipher leaves in ECB mode. */
+function ecb(b: Uint8Array, r: Region): Omit<Finding, "id"> | null {
+  const to = Math.min(r.end, r.start + (1 << 20)), starts = [...new Set([r.start, (r.start + 15) & ~15])];
+  const rep = starts.map((s) => repeatedBlocks(b, s, to, 16)).sort((x, y) => y.copies - x.copies)[0], n = rep.distinct * 16;
+  if (rep.copies < 4 || rep.distinct < 16 || rep.entropy < 8 - 255 / (2 * n * Math.LN2) - 0.13) return null;
+  return {
+    title: "Repeating 16-byte blocks in random-looking data", detail: `${rep.copies.toLocaleString("en")} of ${rep.blocks.toLocaleString("en")} blocks are copies. A block cipher in ECB mode leaves this trace.`,
+    start: r.start, end: r.end, action: { do: "repeats", size: 16 }, label: "Show copies", confidence: "medium", method: "Block repeats",
+    evidence: `${rep.groups.length.toLocaleString("en")} distinct blocks recur, yet the distinct blocks look random (${rep.entropy.toFixed(2)} bits per byte). Random data almost never repeats a 16-byte block by chance.`,
+  };
 }
 
 function describe(regions: Region[], parts: Part[], n: number): string {

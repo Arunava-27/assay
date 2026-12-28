@@ -1,7 +1,10 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { hex, size } from "../core/analyse";
 import { applyOp, guessXor, strings, transform, type Op } from "../core/decode";
+import { toAddress } from "../core/address";
 import { explain } from "../core/derive";
+import { hashes, type Hashes } from "../core/hash";
+import { interpret } from "../core/interpret";
 import { entropyOf, histogram } from "../core/stats";
 import { CLASS_COLOR } from "../palette";
 import { activate, addMark, cut, decode64, decompress, peel, save, scope, say, select, step, useCurrent, useStore, type Tab } from "../store";
@@ -49,21 +52,35 @@ export function Right() {
         <Picture />
         {fields.length > 0 && <dl className="mt-2.5 grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5 border-t border-line pt-2.5 text-[12px]">{fields.map((f) => <div key={f.name} className="contents"><dt className="text-mute">{f.name}</dt><dd className="truncate text-right text-bone">{f.at !== undefined ? <button className="underline decoration-edge underline-offset-3 hover:decoration-bone" onClick={() => select(f.at!, f.at! + (f.size ?? 1), f.name, true)}>{f.value}</button> : f.value}</dd></div>)}</dl>}
         {!sel && <Provenance />}
+        {sel && !sel.mask && <SelectionHashes key={`${spec.id}:${sel.start}:${sel.end}`} start={sel.start} end={sel.end} />}
       </div>
-      <div className="border-t border-line"><Tabs<Tab> label="Inspect" value={tab} onChange={(v) => set({ tab: v })} items={[["hex", "Bytes"], ["strings", "Strings"], ["treat", "Treat"]]} /></div>
-      <div className="min-h-0 flex-1">{tab === "hex" ? <Hex key={spec.id} /> : tab === "strings" ? <Strings key={spec.id} /> : <TreatPanel />}</div>
+      <div className="border-t border-line"><Tabs<Tab> label="Inspect" value={tab} onChange={(v) => set({ tab: v })} items={[["hex", "Bytes"], ["values", "Values"], ["strings", "Strings"], ["treat", "Treat"]]} /></div>
+      <div className="min-h-0 flex-1">{tab === "hex" ? <Hex key={spec.id} /> : tab === "values" ? <Values /> : tab === "strings" ? <Strings key={spec.id} /> : <TreatPanel />}</div>
     </div>
   );
 }
 
-/** Where this layer came from, and its hash: enough to rebuild it and to show it was not changed. */
+const HASH_NAMES = [["md5", "MD5"], ["sha1", "SHA-1"], ["sha256", "SHA-256"], ["crc32", "CRC-32"]] as const;
+function HashList({ h }: { h: Hashes }) {
+  const copy = (name: string, v: string) => navigator.clipboard?.writeText(v).then(() => say(`Copied the ${name}`), () => say("This browser would not allow copying.", true));
+  return <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">{HASH_NAMES.map(([k, name]) => <div key={k} className="contents"><dt className="text-mute">{name}</dt><dd className="min-w-0"><button onClick={() => copy(name, h[k])} title={`Copy the ${name}`} className="mono break-all text-left leading-[1.5] text-ink hover:text-bone">{h[k]}</button></dd></div>)}</dl>;
+}
+
+/** Where this layer came from, and its hashes: enough to rebuild it and to show it was not changed. */
 function Provenance() {
   const spec = useCurrent()!, parent = useStore((s) => s.specimens.find((x) => x.id === spec.parent));
   const back = () => { if (!parent || !spec.from) return; activate(parent.id); select(spec.from.start, spec.from.end, `Source of ${spec.name}`, true); };
-  const copy = () => { if (spec.sha256) navigator.clipboard?.writeText(spec.sha256).then(() => say("Copied the SHA-256"), () => say("This browser would not allow copying.", true)); };
   return <section aria-label="Provenance" className="mt-2.5 border-t border-line pt-2.5 text-[12px]">
     {parent && spec.from && <p className="mb-1.5 text-mute">Made from <button className="text-bone underline decoration-edge underline-offset-3 hover:decoration-bone" onClick={back} title="Show the bytes this was made from">{parent.name}</button> by <span className="text-ink">{explain(spec.from)}</span></p>}
-    <div className="flex items-baseline gap-3"><span className="shrink-0 text-mute">SHA-256</span>{spec.sha256 ? <button onClick={copy} title="Copy" className="mono min-w-0 break-all text-left leading-[1.5] text-ink hover:text-bone">{spec.sha256}</button> : <span className="text-faint">Working it out</span>}</div>
+    {spec.hashes ? <HashList h={spec.hashes} /> : <p className="text-faint">Working out the hashes</p>}
+  </section>;
+}
+
+/** Hashing a selection is on request: a large one takes a moment, and most selections are not evidence. */
+function SelectionHashes({ start, end }: { start: number; end: number }) {
+  const spec = useCurrent()!, [h, setH] = useState<Hashes | null>(null);
+  return <section aria-label="Selection hashes" className="mt-2.5 border-t border-line pt-2.5 text-[12px]">
+    {h ? <HashList h={h} /> : <button className="btn !h-6 !px-2 text-[11.5px]" onClick={() => setH(hashes(spec.bytes.subarray(start, end)))}>Hash these bytes</button>}
   </section>;
 }
 
@@ -75,20 +92,46 @@ function Picture() {
   return url && part ? <img src={url} alt={`${part.name} decoded`} onError={() => setUrl(null)} className="mt-3 max-h-36 rounded-[3px] border border-line" /> : null;
 }
 
+/** A byte as it reads through any treatment being tried, so every view agrees with the workspace. */
+function useShown() {
+  const spec = useCurrent()!, treat = useStore((s) => s.treat), st = scope(useStore.getState());
+  return (i: number) => (treat && i >= st.start && i < st.end ? applyOp(spec.bytes[i], treat.op, treat.key[(i - st.start) % treat.key.length] ?? 0) : spec.bytes[i]);
+}
+
 function Hex() {
-  const spec = useCurrent()!, ref = useRef<HTMLDivElement>(null), [box, setBox] = useState([340, 300]), [top, setTop] = useState(0), cursor = useStore((s) => s.cursor), hover = useStore((s) => s.hover), sel = useStore((s) => s.selection), treat = useStore((s) => s.treat), st = scope(useStore.getState());
-  const cols = box[0] > 560 ? 16 : 8, RH = 19, vis = Math.max(1, Math.floor(box[1] / RH)), total = Math.ceil(spec.bytes.length / cols), last = Math.max(0, total - vis), go = (t: number) => setTop(Math.max(0, Math.min(last, Math.round(t))));
+  const spec = useCurrent()!, ref = useRef<HTMLDivElement>(null), [box, setBox] = useState([340, 300]), [top, setTop] = useState(0), cursor = useStore((s) => s.cursor), hover = useStore((s) => s.hover), sel = useStore((s) => s.selection), radix = useStore((s) => s.radix), val = useShown();
+  // A bit cell is eight digits at 9.5px (57px measured), a gap between the nibbles, and room either side.
+  const bits = radix === "bits", cw = bits ? 66 : 21, cols = bits ? (box[0] >= 86 + 8 * cw ? 8 : box[0] >= 78 + 4 * cw ? 4 : 2) : box[0] > 560 ? 16 : 8, RH = 19, vis = Math.max(1, Math.floor(box[1] / RH)), total = Math.ceil(spec.bytes.length / cols), last = Math.max(0, total - vis), go = (t: number) => setTop(Math.max(0, Math.min(last, Math.round(t))));
   useEffect(() => { const ro = new ResizeObserver(() => setBox([ref.current!.clientWidth, ref.current!.clientHeight])); ro.observe(ref.current!); return () => ro.disconnect(); }, []);
   useEffect(() => { const row = Math.floor(cursor / cols); setTop((t) => (row >= t && row < t + vis - 1 ? t : Math.max(0, Math.min(last, row - 2)))); }, [cursor, cols, spec.id]);
   useEffect(() => { const el = ref.current!, w = (e: WheelEvent) => { e.preventDefault(); setTop((t) => Math.max(0, Math.min(last, t + Math.sign(e.deltaY) * Math.max(1, Math.round(Math.abs(e.deltaY) / RH))))); }; el.addEventListener("wheel", w, { passive: false }); return () => el.removeEventListener("wheel", w); }, [last]);
   const drag = (e: React.PointerEvent) => { const r = e.currentTarget.getBoundingClientRect(); go(((e.clientY - r.top) / r.height) * last); };
   return (
-    <div ref={ref} tabIndex={0} role="group" aria-label="Bytes" className="mono relative h-full select-none overflow-hidden pl-3 pt-1.5 leading-[19px]" onKeyDown={(e) => { const d = { ArrowDown: 1, ArrowUp: -1, PageDown: vis, PageUp: -vis, Home: -1e9, End: 1e9 }[e.key]; if (d) { e.preventDefault(); e.stopPropagation(); go(top + d); } }} onPointerLeave={() => set({ hover: -1 })}>
-      {Array.from({ length: Math.min(vis, total - top) }, (_, k) => { const at = (top + k) * cols, idx = Array.from({ length: Math.min(cols, spec.bytes.length - at) }, (_, i) => at + i);
-        const val = (i: number) => (treat && i >= st.start && i < st.end ? applyOp(spec.bytes[i], treat.op, treat.key[(i - st.start) % treat.key.length] ?? 0) : spec.bytes[i]);
-        const cls = (i: number) => (i === cursor ? "bg-bone text-base" : i === hover ? "bg-edge text-bone" : sel && (sel.mask ? sel.mask[i] : i >= sel.start && i < sel.end) ? "bg-press text-bone" : val(i) === 0 ? "text-edge" : "text-mute");
-        return <div key={at} className="flex h-[19px]"><span className="w-[62px] shrink-0 text-faint">{at.toString(16).toUpperCase().padStart(6, "0")}</span><span className="flex">{idx.map((i) => <span key={i} data-at={i} onPointerEnter={() => set({ hover: i })} onClick={() => set({ cursor: i })} className={`w-[21px] cursor-default text-center ${cls(i)}`}>{val(i).toString(16).padStart(2, "0")}</span>)}</span><span className="absolute flex" style={{ left: 86 + cols * 21 }}>{idx.map((i) => { const v = val(i); return <span key={i} onPointerEnter={() => set({ hover: i })} onClick={() => set({ cursor: i })} className={`w-[8.5px] text-center ${cls(i)}`}>{v > 32 && v < 127 ? String.fromCharCode(v) : "·"}</span>; })}</span></div>; })}
-      {last > 0 && <div aria-hidden className="absolute inset-y-0 right-0 w-3 cursor-ns-resize touch-none" onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); drag(e); }} onPointerMove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && drag(e)}><i className="absolute right-0.5 w-1 rounded-full bg-edge" style={{ height: 28, top: (top / last) * (box[1] - 28) }} /></div>}
+    <div className="flex h-full flex-col">
+      <div role="radiogroup" aria-label="Show bytes as" className="flex shrink-0 justify-end gap-0.5 px-2 pt-1.5 text-[11.5px]">{([["hex", "Hex"], ["bits", "Bits"]] as const).map(([k, t]) => <button key={k} role="radio" aria-checked={radix === k} onClick={() => set({ radix: k })} className={`h-5 rounded-[3px] px-1.5 font-medium ${radix === k ? "bg-press text-bone" : "text-mute hover:text-bone"}`}>{t}</button>)}</div>
+      <div ref={ref} tabIndex={0} role="group" aria-label="Bytes" className="mono relative min-h-0 flex-1 select-none overflow-hidden pl-3 pt-0.5 leading-[19px]" onKeyDown={(e) => { const d = { ArrowDown: 1, ArrowUp: -1, PageDown: vis, PageUp: -vis, Home: -1e9, End: 1e9 }[e.key]; if (d) { e.preventDefault(); e.stopPropagation(); go(top + d); } }} onPointerLeave={() => set({ hover: -1 })}>
+        {Array.from({ length: Math.min(vis, total - top) }, (_, k) => { const at = (top + k) * cols, idx = Array.from({ length: Math.min(cols, spec.bytes.length - at) }, (_, i) => at + i);
+          const cls = (i: number) => (i === cursor ? "bg-bone text-base" : i === hover ? "bg-edge text-bone" : sel && (sel.mask ? sel.mask[i] : i >= sel.start && i < sel.end) ? "bg-press text-bone" : val(i) === 0 ? "text-edge" : "text-mute");
+          return <div key={at} className="flex h-[19px]"><span className="w-[62px] shrink-0 text-faint">{at.toString(16).toUpperCase().padStart(6, "0")}</span><span className="flex">{idx.map((i) => <span key={i} data-at={i} onPointerEnter={() => set({ hover: i })} onClick={() => set({ cursor: i })} className={`cursor-default text-center ${cls(i)}`} style={{ width: cw }}>{bits ? (() => { const t = val(i).toString(2).padStart(8, "0"); return <span className="text-[9.5px]">{t.slice(0, 4)}<span className="ml-[3px]">{t.slice(4)}</span></span>; })() : val(i).toString(16).padStart(2, "0")}</span>)}</span>{!bits && <span className="absolute flex" style={{ left: 86 + cols * cw }}>{idx.map((i) => { const v = val(i); return <span key={i} onPointerEnter={() => set({ hover: i })} onClick={() => set({ cursor: i })} className={`w-[8.5px] text-center ${cls(i)}`}>{v > 32 && v < 127 ? String.fromCharCode(v) : "·"}</span>; })}</span>}</div>; })}
+        {last > 0 && <div aria-hidden className="absolute inset-y-0 right-0 w-3 cursor-ns-resize touch-none" onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); drag(e); }} onPointerMove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && drag(e)}><i className="absolute right-0.5 w-1 rounded-full bg-edge" style={{ height: 28, top: (top / last) * (box[1] - 28) }} /></div>}
+      </div>
+    </div>
+  );
+}
+
+/** The bytes at the cursor read as numbers, text and times. A row selects the bytes it read. */
+function Values() {
+  const spec = useCurrent()!, cursor = useStore((s) => s.cursor), le = useStore((s) => s.le), val = useShown(), n = spec.bytes.length;
+  const view = Uint8Array.from({ length: Math.max(0, Math.min(8, n - cursor)) }, (_, i) => val(cursor + i)), rows = interpret(view, 0, le), addr = spec.analysis ? toAddress(spec.analysis, cursor) : null;
+  const pick = (name: string, size: number) => select(cursor, Math.min(n, cursor + size), `${name} at ${hex(cursor)}`);
+  return (
+    <div className="h-full overflow-y-auto p-3 text-[12px]">
+      <div className="mb-2 flex items-center justify-between gap-2"><span className="mono text-bone">At {hex(cursor)}</span>
+        <div role="radiogroup" aria-label="Byte order" className="flex rounded-[4px] border border-line p-0.5">{([[true, "Little endian", "Little"], [false, "Big endian", "Big"]] as const).map(([v, name, t]) => <button key={name} role="radio" aria-checked={le === v} aria-label={name} title={`${name}: the ${v ? "first" : "last"} byte is the smallest`} onClick={() => set({ le: v })} className={`h-5 rounded-[3px] px-2 font-medium ${le === v ? "bg-bone text-[#14150f]" : "text-mute hover:text-bone"}`}>{t}</button>)}</div></div>
+      <table className="w-full border-collapse"><tbody>
+        {addr && <tr className="border-b border-line"><td className="py-1 pr-3 text-mute">Address</td><td className="mono py-1 text-right text-bone">{hex(addr.addr)} in {addr.section}</td></tr>}
+        {rows.map((r) => <tr key={r.name} onClick={r.value === null ? undefined : () => pick(r.name, r.size)} onMouseEnter={() => set({ focus: [cursor, cursor + r.size] })} onMouseLeave={() => set({ focus: null })} className={r.value === null ? "" : "row cursor-pointer"}><td className="py-[3px] pl-1 pr-3 text-mute">{r.name}</td><td className={`mono truncate py-[3px] pr-1 text-right ${r.value === null ? "text-faint" : "text-bone"}`}>{r.value ?? "—"}</td></tr>)}
+      </tbody></table>
     </div>
   );
 }

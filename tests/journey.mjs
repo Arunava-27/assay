@@ -1,6 +1,6 @@
 /** Drives the built app in Chrome the way a person would. Run `npm start` first, then `npm run test:e2e`. */
 import assert from "node:assert/strict";
-import { createHash, randomBytes } from "node:crypto";
+import { createCipheriv, createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright-core";
 const URL_ = process.env.ASSAY_URL ?? "http://127.0.0.1:4173/";
@@ -106,6 +106,48 @@ const tests = {
     await p.getByRole("button", { name: "Study again" }).click();
     await p.getByRole("button", { name: "Stop the analysis" }).waitFor(); await ready(p);
     await heading(p).filter({ hasText: "noise.bin" }).waitFor(); assert.equal(await inspector(p).locator("p.mono").first().textContent(), "Compressed or encrypted");
+  },
+  "every hash of a layer is shown, and of a selection when asked": async (p) => {
+    const fw = readFileSync(new URL("../public/specimens/kestrel-fw.bin", import.meta.url)), h = (alg, b) => createHash(alg).update(b).digest("hex");
+    const prov = inspector(p).getByRole("region", { name: "Provenance" });
+    for (const alg of ["md5", "sha1", "sha256"]) await prov.getByText(h(alg, fw)).waitFor();
+    const png = fw.indexOf(Buffer.from([0x89, 0x50, 0x4e, 0x47])), end = fw.indexOf("IEND", png) + 8;
+    await finding(p, "PNG image").locator("button").first().click(); await heading(p).filter({ hasText: "PNG image" }).waitFor();
+    await inspector(p).getByRole("button", { name: "Hash these bytes" }).click();
+    await inspector(p).getByRole("region", { name: "Selection hashes" }).getByText(h("sha256", fw.subarray(png, end))).waitFor();
+  },
+  "values at the cursor, in either byte order, and as bits": async (p) => {
+    await p.keyboard.press("Control+k"); await p.keyboard.type("0x0"); await p.keyboard.press("Enter");
+    await inspector(p).getByRole("tab", { name: "Values" }).click();
+    const value = (name) => inspector(p).getByRole("row", { name: new RegExp(`^${name} `) }).getByRole("cell").nth(1);
+    await p.getByRole("radio", { name: "Little endian" }).click();
+    assert.equal(await value("Unsigned 32").textContent(), String(0x5254534b)); // "KSTR"
+    await p.getByRole("radio", { name: "Big endian" }).click();
+    assert.equal(await value("Unsigned 32").textContent(), String(0x4b535452));
+    await inspector(p).getByRole("row", { name: /^Unsigned 32 / }).click(); await heading(p).filter({ hasText: "Unsigned 32 at 0x0" }).waitFor();
+    assert.match(await inspector(p).locator("p.mono").first().textContent(), /^0x0 to 0x4$/);
+    await inspector(p).getByRole("tab", { name: "Bytes" }).click(); await inspector(p).getByRole("radio", { name: "Bits" }).click();
+    assert.equal(await p.locator("[aria-label=Bytes] [data-at='0']").first().textContent(), "01001011");
+  },
+  "program addresses and relative jumps": async (p) => {
+    const elf = readFileSync(new URL("../public/specimens/courier", import.meta.url)), entry = "0x" + elf.readBigUInt64LE(24).toString(16).toUpperCase();
+    await open(p, /Linux program/);
+    await p.keyboard.press("Control+k"); await p.keyboard.type(entry);
+    await p.getByRole("option", { name: new RegExp(`^Go to address ${entry} .*\\.text`) }).click();
+    await heading(p).filter({ hasText: `Address ${entry}` }).waitFor();
+    await inspector(p).getByRole("tab", { name: "Values" }).click();
+    assert.match(await inspector(p).getByRole("row", { name: /^Address / }).textContent(), new RegExp(`${entry} in \\.text`));
+    const at = Number(await p.evaluate(() => document.querySelector("[aria-label=Inspector] p.mono").textContent.split(" ")[0]));
+    await p.keyboard.press("Control+k"); await p.keyboard.type("+0x10"); await p.keyboard.press("Enter");
+    await heading(p).filter({ hasText: `Byte 0x${(at + 16).toString(16).toUpperCase()}` }).waitFor();
+  },
+  "ECB encryption is shown by its repeated blocks": async (p) => {
+    const plain = randomBytes(65536); for (let k = 0; k < 4096; k++) if (k % 7 < 4) plain.fill(0x41 + (k % 3), k * 16, k * 16 + 16);
+    const c = createCipheriv("aes-128-ecb", Buffer.alloc(16, 9), null), sealed = Buffer.concat([c.update(plain), c.final()]);
+    await give(p, "sealed-ecb.bin", sealed); await heading(p).filter({ hasText: "sealed-ecb.bin" }).waitFor(); await ready(p);
+    await finding(p, "Repeating 16-byte blocks").getByRole("button", { name: "Show copies" }).click();
+    await heading(p).filter({ hasText: "Repeated 16-byte blocks" }).waitFor();
+    await inspector(p).getByRole("button", { name: "Next match" }).waitFor();
   },
   "a file opened after another starts at its own row width": async (p) => {
     const buf = Buffer.alloc(1500); for (let i = 0; i < 1500; i++) buf[i] = (i * 7919) % 251;

@@ -4,21 +4,22 @@ import { hex, size } from "./core/analyse";
 import { findAll, parsePattern, type Op } from "./core/decode";
 import { derive, explain, type Derivation } from "./core/derive";
 import type { Lens } from "./core/layout";
-import { sameBytes } from "./core/hash";
+import { sameBytes, type Hashes } from "./core/hash";
 import { Jobs, type Port } from "./core/jobs";
+import { repeatedBlocks } from "./core/repeats";
 import { findPeriod } from "./core/stats";
 import { extractable, type Analysis, type Finding, type Part, type Region } from "./core/types";
 import type { ColorMode } from "./gl/scope";
 
 export const MAX_FILE = 64 * 1024 * 1024;
 /** An open file or a layer made from one. A layer's bytes are always derive(parent's bytes, from). */
-export interface Specimen { id: string; name: string; bytes: Uint8Array; parent?: string; from?: Derivation; status: "reading" | "ready" | "error" | "stopped"; stage?: string; sha256?: string; analysis?: Analysis; error?: string }
+export interface Specimen { id: string; name: string; bytes: Uint8Array; parent?: string; from?: Derivation; status: "reading" | "ready" | "error" | "stopped"; stage?: string; hashes?: Hashes; analysis?: Analysis; error?: string }
 export interface Selection { start: number; end: number; count: number; name: string; mask?: Uint8Array; hits?: number[] }
 export interface Mark { id: string; name: string; start: number; end: number }
 export interface Treat { op: Op; key: number[] }
 export type Side = "findings" | "structure" | "marks";
-export type Tab = "hex" | "strings" | "treat";
-interface Prefs { lens: Lens; color: ColorMode; leftW: number; rightW: number; coreH: number; leftOpen: boolean; rightOpen: boolean; side: Side; tab: Tab; hints: boolean }
+export type Tab = "hex" | "values" | "strings" | "treat";
+interface Prefs { lens: Lens; color: ColorMode; leftW: number; rightW: number; coreH: number; leftOpen: boolean; rightOpen: boolean; side: Side; tab: Tab; hints: boolean; le: boolean; radix: "hex" | "bits" }
 interface State extends Prefs {
   specimens: Specimen[]; active: string | null; selection: Selection | null; hover: number; cursor: number; focus: [number, number] | null;
   width: number; lead: number; fold: boolean; phase: number; bgr: boolean; treat: Treat | null; lasso: boolean; playing: { start: number; end: number; rate: number } | null; playAt: number;
@@ -26,7 +27,7 @@ interface State extends Prefs {
 }
 
 const KEY = "assay.prefs", narrow = typeof innerWidth !== "undefined" && innerWidth < 900;
-const defaults: Prefs = { lens: "map", color: "material", leftW: 272, rightW: 348, coreH: 104, leftOpen: true, rightOpen: true, side: "findings", tab: "hex", hints: true };
+const defaults: Prefs = { lens: "map", color: "material", leftW: 272, rightW: 348, coreH: 104, leftOpen: true, rightOpen: true, side: "findings", tab: "hex", hints: true, le: true, radix: "hex" };
 function saved(): Prefs {
   let p = defaults;
   try { p = { ...defaults, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") }; } catch { /* unreadable settings fall back to the defaults */ }
@@ -49,16 +50,17 @@ let toastTimer = 0;
 export function say(text: string, bad = false) { set({ toast: { text, bad, tick: performance.now() } }); clearTimeout(toastTimer); toastTimer = window.setTimeout(() => set({ toast: null }), bad ? 6000 : 2600); }
 
 type Job = { id: string; bytes: Uint8Array };
-type Msg = { id: string; stage?: string; sha256?: string; analysis?: Analysis; error?: string };
+type Msg = { id: string; stage?: string; hashes?: Hashes; analysis?: Analysis; error?: string };
 const patch = (id: string, p: Partial<Specimen>) => set((s) => ({ specimens: s.specimens.map((x) => (x.id === id ? { ...x, ...p } : x)) }));
 const marksKey = (sha: string) => "assay.marks." + sha;
 const readMarks = (sha: string): Mark[] => { try { return JSON.parse(localStorage.getItem(marksKey(sha)) ?? "[]"); } catch { return []; } };
 const jobs = new Jobs<Job, Msg>(() => new Worker(new URL("./core/worker.ts", import.meta.url), { type: "module" }) as unknown as Port<Msg>, (m) => !!(m.analysis || m.error), (m) => {
   if (m.stage) patch(m.id, { stage: m.stage });
-  if (m.sha256) {
-    patch(m.id, { sha256: m.sha256 });
+  if (m.hashes) {
+    const sha = m.hashes.sha256;
+    patch(m.id, { hashes: m.hashes });
     // Marks made before the hash arrived are kept, and saved now that the file has a name to save them under.
-    if (get().active === m.id) { const kept = readMarks(m.sha256), made = get().marks.filter((x) => !kept.some((k) => k.id === x.id)); set({ marks: [...kept, ...made] }); if (made.length) store(marksKey(m.sha256), get().marks); }
+    if (get().active === m.id) { const kept = readMarks(sha), made = get().marks.filter((x) => !kept.some((k) => k.id === x.id)); set({ marks: [...kept, ...made] }); if (made.length) store(marksKey(sha), get().marks); }
   }
   if (m.analysis || m.error) {
     patch(m.id, { analysis: m.analysis, error: m.error, status: m.error ? "error" : "ready", stage: undefined });
@@ -91,7 +93,7 @@ export function activate(id: string) {
   const s = get().specimens.find((x) => x.id === id);
   if (!s) return;
   stopAudio();
-  const marks = s.sha256 ? readMarks(s.sha256) : [];
+  const marks = s.hashes ? readMarks(s.hashes.sha256) : [];
   set({ active: id, selection: null, treat: null, focus: null, hover: -1, cursor: 0, marks, picker: false });
   if (s.analysis) fitRows(s.analysis, s.bytes.length);
 }
@@ -181,20 +183,32 @@ export function run(f: Finding) {
   if (a.do === "inflate") { const name = s.analysis?.parts.find((p) => p.start === f.start)?.note; return void decompress(f.start, f.end, a.format, name); }
   if (a.do === "base64") return void decode64(f.start, f.end);
   if (a.do === "open") return void cut(f.start, f.end, f.title);
+  if (a.do === "repeats") return showRepeats(f.start, f.end, a.size);
   if (a.do === "listen") { stopAudio(); select(f.start, f.end, f.title, true); return listen(); }
   if (a.do === "rows") { setRows(a.width, f.start); set({ lens: "rows", color: a.picture ? (a.width % 3 === 0 || a.bgr ? "pixels" : "value") : get().color, bgr: !!a.bgr }); select(f.start, f.end, f.title, true); return; }
   select(f.start, f.end, f.title, true);
   if (a.do === "xor") set({ treat: { op: "xor", key: a.key }, tab: "treat", rightOpen: true });
 }
 export const selectPart = (p: Part) => select(p.start, p.end, p.name, true);
+/** Selects every copy of every repeated block, aligned to the start of the range or to the block size, whichever finds more. */
+export function showRepeats(start: number, end: number, size = 16) {
+  const s = current();
+  if (!s) return;
+  const r = [...new Set([start, Math.ceil(start / size) * size])].map((x) => repeatedBlocks(s.bytes, x, end, size)).sort((a, b) => b.copies - a.copies)[0];
+  if (!r.copies) return say(`No ${size}-byte block repeats here.`, true);
+  const hits = r.groups.flat().sort((a, b) => a - b), m = new Uint8Array(s.bytes.length);
+  for (const o of hits) m.fill(1, o, o + size);
+  selectMask(m, `Repeated ${size}-byte blocks`, hits);
+  say(`${r.copies.toLocaleString("en")} copies of ${r.groups.length.toLocaleString("en")} blocks. The most common appears ${r.groups[0].length} times.`);
+}
 
 export function addMark() {
   const { selection: s, marks } = get(), c = current();
   if (!s || !c) return say("Select some bytes first, then mark them.", true);
   const next = [...marks, { id: crypto.randomUUID?.() ?? String(performance.now()), name: s.name, start: s.start, end: s.end }];
-  set({ marks: next, side: "marks", leftOpen: narrow ? get().leftOpen : true }); if (c.sha256) store(marksKey(c.sha256), next); say("Marked");
+  set({ marks: next, side: "marks", leftOpen: narrow ? get().leftOpen : true }); if (c.hashes) store(marksKey(c.hashes.sha256), next); say("Marked");
 }
-export function editMarks(next: Mark[]) { const c = current(); set({ marks: next }); if (c?.sha256) store(marksKey(c.sha256), next); }
+export function editMarks(next: Mark[]) { const c = current(); set({ marks: next }); if (c?.hashes) store(marksKey(c.hashes.sha256), next); }
 
 export function stopAudio() { audio.stop(); set({ playing: null, playAt: -1 }); }
 export function listen() {
@@ -213,8 +227,8 @@ export function save(kind: "bytes" | "report") {
   for (let x: Specimen | undefined = s; x; x = all.find((y) => y.id === x!.parent)) chain.unshift(x);
   const origin = (x: Specimen) => { const up = all.find((y) => y.id === x.parent); return up && x.from ? `Made from ${up.name} by ${explain(x.from)}.` : "Opened from disk."; };
   const body: BlobPart = kind === "bytes" ? (s.bytes.slice(r.start, r.end) as BlobPart) : [
-    `# ${s.name}`, "", `${s.bytes.length.toLocaleString("en")} bytes. ${a?.format ?? "Not analysed"}.${a ? ` ${a.entropy.toFixed(2)} bits per byte.` : ""}`, `SHA-256 ${s.sha256 ?? "not computed yet"}`,
-    "", "## Provenance", ...chain.map((x) => `- ${x.name}: ${origin(x)} SHA-256 ${x.sha256 ?? "not computed yet"}`),
+    `# ${s.name}`, "", `${s.bytes.length.toLocaleString("en")} bytes. ${a?.format ?? "Not analysed"}.${a ? ` ${a.entropy.toFixed(2)} bits per byte.` : ""}`, ...(s.hashes ? [`MD5 ${s.hashes.md5}`, `SHA-1 ${s.hashes.sha1}`, `SHA-256 ${s.hashes.sha256}`, `CRC-32 ${s.hashes.crc32}`] : ["Hashes not computed yet"]),
+    "", "## Provenance", ...chain.map((x) => `- ${x.name}: ${origin(x)} SHA-256 ${x.hashes?.sha256 ?? "not computed yet"}`),
     "", "## Findings", ...(a?.findings.map((f) => `- ${line(f)}: ${f.title}. ${f.detail}. ${f.confidence[0].toUpperCase() + f.confidence.slice(1)} confidence, by ${f.method.toLowerCase()}: ${f.evidence}${extractable(f) ? " Can be opened as a layer." : ""}`) ?? []),
     "", "## Analysis", ...(a?.modules.map((m) => `- ${m.name}: ${m.status === "done" ? "done" : `failed (${m.note})`} in ${Math.round(m.millis)} ms`) ?? [`- ${s.status === "stopped" ? "Stopped before it finished" : s.error ?? "Not finished"}`]),
     "", "## Material", ...(a?.regions.map((x) => `- ${line(x)}: ${x.kind}, ${x.entropy.toFixed(2)} bits per byte`) ?? []), "", "## Marks", ...get().marks.map((m) => `- ${line(m)}: ${m.name}`), "",

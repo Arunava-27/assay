@@ -34,6 +34,14 @@ The app opens on a made-up firmware image with nine layers buried in it.
 | 3 | Rows: bytes in reading order at any width | Finding raw images and record tables |
 | 4 | Trace: value against position | Audio, counters, padding |
 
+## Inspector
+
+- MD5, SHA-1, SHA-256 and CRC-32 of every layer, and of any unbroken selection on request. Click a hash to copy it.
+- **Values** reads the bytes at the cursor as integers (8 to 64 bits, signed and unsigned), floats, UTF-8 and times, in little or big endian. Times are shown only between 1990 and 2040, so random bytes are not passed off as dates. Click a row to select the bytes it read.
+- **Bytes** shows hex or bits.
+- In ELF and PE programs, `Ctrl+K` with an address such as `0x401000` goes to the file offset that holds it, through the section table or, if that is stripped, the load segments. `+0x100` and `-16` move from the cursor.
+- Repeated 16-byte blocks among random-looking bytes are reported: the trace a block cipher leaves in ECB mode. **Show copies** selects them, and N steps through them.
+
 ## Evidence and provenance
 
 - Every finding shows how sure it is (high, medium or low), the method that found it, and the evidence. Select a finding to read its evidence. High means verified against the bytes, such as matching checksums.
@@ -58,7 +66,8 @@ On Windows, point `CHROME` at Chrome first, for example in Git Bash: `export CHR
 - `src/core`: analysis with no interface code. Material detection, format parsers and their checks, key recovery, layouts.
   - `derive.ts`: every way of making a layer from its parent. A layer can always be rebuilt from its record.
   - `jobs.ts`: runs analyses on a worker one at a time, and cancels by replacing the worker.
-  - `hash.ts`: SHA-256 and CRC-32, written out so they work without a secure context.
+  - `hash.ts`: MD5, SHA-1, SHA-256 and CRC-32, written out so they work without a secure context.
+  - `interpret.ts`, `address.ts`, `repeats.ts`: values at an offset, program addresses, repeated blocks.
 - `src/gl`: the particle renderer. The shader and `core/layout.ts` compute the same positions, and a test checks they agree.
 - `src/ui`, `src/store.ts`: interface and state.
 - `scripts/make_specimens.py`: rebuilds the samples (needs Go, numpy and Pillow).

@@ -1,9 +1,10 @@
 import { motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { hasAddresses, toOffset } from "../core/address";
 import { hex, size } from "../core/analyse";
 import { LENSES } from "../core/layout";
 import type { Part } from "../core/types";
-import { activate, addMark, detectRows, listen, openSample, resetView, reveal, run, SAMPLES, save, search, select, selectPart, useCurrent, useStore } from "../store";
+import { activate, addMark, detectRows, listen, openSample, resetView, reveal, run, SAMPLES, save, scope, search, select, selectPart, showRepeats, useCurrent, useStore } from "../store";
 import { COLOR_NAME, LENS_NAME } from "./Stage";
 import type { ColorMode } from "../gl/scope";
 
@@ -18,10 +19,21 @@ export function Palette() {
   const shut = () => { set({ palette: null }); input.current?.blur(); back.current?.focus?.(); };
   const items = useMemo<Item[]>(() => {
     const s = q.trim(), l = s.toLowerCase(), n = spec?.bytes.length ?? 0, out: Item[] = [];
-    if (/^(0x)?[0-9a-f]+$/i.test(s) && (/^0x/i.test(s) || /^\d+$/.test(s))) { const at = Number(s); if (at < n) out.push({ t: `Go to ${hex(at)}`, d: `Byte ${at.toLocaleString("en")}`, go: () => { select(at, at + 1, `Byte ${hex(at)}`); reveal(Math.max(0, at - 512), Math.min(n, at + 512)); set({ cursor: at }); } }); }
+    const goto = (at: number, name: string) => () => { select(at, at + 1, name); reveal(Math.max(0, at - 512), Math.min(n, at + 512)); set({ cursor: at }); };
+    if (/^(0x)?[0-9a-f]+$/i.test(s) && (/^0x/i.test(s) || /^\d+$/.test(s))) {
+      const at = Number(s), a = spec?.analysis, mapped = a && toOffset(a, at);
+      if (at < n) out.push({ t: `Go to ${hex(at)}`, d: `Byte ${at.toLocaleString("en")}`, go: goto(at, `Byte ${hex(at)}`) });
+      if (mapped) out.push({ t: `Go to address ${hex(at)} in ${mapped.section}`, d: `File offset ${hex(mapped.offset)}`, go: goto(mapped.offset, `Address ${hex(at)}`) });
+      else if (a && hasAddresses(a) && at >= n) out.push({ t: `No section holds address ${hex(at)}`, d: "Nothing to go to", go: () => {} });
+    }
+    const rel = s.match(/^([+-])\s*((?:0x)?[0-9a-f]+)$/i);
+    if (rel && (/^0x/i.test(rel[2]) || /^\d+$/.test(rel[2])) && spec) {
+      const d = Number(rel[2]) * (rel[1] === "-" ? -1 : 1), to = Math.max(0, Math.min(n - 1, useStore.getState().cursor + d));
+      out.push({ t: `Move ${d < 0 ? "back" : "forward"} ${Math.abs(d).toLocaleString("en")} bytes, to ${hex(to)}`, d: "From the cursor", go: goto(to, `Byte ${hex(to)}`) });
+    }
     const cmds: Item[] = [
       ...LENSES.map((x, k) => ({ t: `${LENS_NAME[x]} lens`, k: String(k + 1), go: () => set({ lens: x }) })), { t: "Open a file", k: "⌘O", go: () => set({ picker: true }) }, { t: "Lasso bytes", k: "L", go: () => set({ lasso: true }) }, { t: "Listen", d: "Play these bytes as sound", k: "Space", go: listen },
-      { t: "Detect row width", d: "Find where the bytes line up", go: () => { detectRows(); set({ lens: "rows" }); } }, { t: "Mark the selection", k: "M", go: addMark }, { t: "Reset the view", k: "0", go: resetView }, { t: "Treat with a key", go: () => set({ tab: "treat", rightOpen: true }) },
+      { t: "Detect row width", d: "Find where the bytes line up", go: () => { detectRows(); set({ lens: "rows" }); } }, { t: "Mark the selection", k: "M", go: addMark }, { t: "Reset the view", k: "0", go: resetView }, { t: "Treat with a key", go: () => set({ tab: "treat", rightOpen: true }) }, { t: "Find repeated 16-byte blocks", d: "Copies give away ECB encryption", go: () => { const r = scope(); showRepeats(r.start, r.end, 16); } }, { t: "Values at the cursor", d: "Numbers, text and times", go: () => set({ tab: "values", rightOpen: true }) },
       ...(Object.keys(COLOR_NAME) as ColorMode[]).map((c) => ({ t: `Colour by ${COLOR_NAME[c].toLowerCase()}`, go: () => set(c === "pixels" ? { color: c, lens: "rows" as const } : { color: c }) })), { t: "Save these bytes", go: () => save("bytes") }, { t: "Save a report", d: "Findings, material and marks", go: () => save("report") }, { t: "Show or hide lens descriptions", go: () => set((x) => ({ hints: !x.hints })) }, { t: "Keyboard shortcuts", k: "?", go: () => set({ help: true }) },
     ];
     const flat = (p: Part): Part[] => [p, ...(p.children ?? []).flatMap(flat)];

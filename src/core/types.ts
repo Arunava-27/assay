@@ -4,9 +4,11 @@ export interface Region { start: number; end: number; kind: Kind; entropy: numbe
 export interface Field { name: string; value: string; at?: number; size?: number }
 /** What a parser could verify about a structure: checksums, declared sizes, end markers. */
 export interface Check { ok: boolean; text: string }
-/** A named span: a file format element, or something carved out of unknown bytes. */
-export interface Part { id: string; name: string; start: number; end: number; note?: string; fields?: Field[]; children?: Part[]; inflate?: "gzip" | "deflate" | "deflate-raw"; check?: Check }
-export type Action = { do: "xor"; key: number[] } | { do: "inflate"; format: "gzip" | "deflate" | "deflate-raw" } | { do: "base64" } | { do: "rows"; width: number; picture?: boolean; bgr?: boolean } | { do: "open" } | { do: "listen" } | { do: "none" };
+/** Where a run of file bytes sits in a program's memory: a section, or a load segment. */
+export interface Mapping { name: string; offset: number; addr: number; size: number }
+/** A named span: a file format element, or something carved out of unknown bytes. maps: for programs, sections first, then segments. */
+export interface Part { id: string; name: string; start: number; end: number; note?: string; fields?: Field[]; children?: Part[]; inflate?: "gzip" | "deflate" | "deflate-raw"; check?: Check; maps?: Mapping[] }
+export type Action = { do: "xor"; key: number[] } | { do: "inflate"; format: "gzip" | "deflate" | "deflate-raw" } | { do: "base64" } | { do: "rows"; width: number; picture?: boolean; bgr?: boolean } | { do: "open" } | { do: "listen" } | { do: "repeats"; size: number } | { do: "none" };
 /** High: verified against the bytes, such as matching checksums. Medium: consistent, but not cross-checked. Low: a weak statistical hint. */
 export type Confidence = "high" | "medium" | "low";
 export interface Finding {

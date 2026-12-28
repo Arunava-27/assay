@@ -1,5 +1,5 @@
 import { crc32 } from "./hash";
-import type { Check, Field, Part } from "./types";
+import type { Check, Field, Mapping, Part } from "./types";
 
 type Read = { u8(o: number): number; u16(o: number): number; u32(o: number): number; u64(o: number): number; s(o: number, n: number): string; z(o: number, max?: number): string };
 function reader(b: Uint8Array, le: boolean): Read {
@@ -27,6 +27,7 @@ function elf(b: Uint8Array, o: number): Part {
   const at = (i: number) => o + shoff + i * size, off = (i: number) => w(at(i) + (wide ? 24 : 16)), len = (i: number) => w(at(i) + (wide ? 32 : 20));
   const kids = [part("ELF header", o, o + (wide ? 64 : 52))], table = o + shoff + num * size;
   let end = o + (wide ? 64 : 52), check: Check | undefined;
+  const maps: Mapping[] = [], loads: Mapping[] = [];
   if (shoff && num && num < 5000 && table > b.length) { check = { ok: false, text: "It is cut short: the section table lies past the end of the bytes." }; end = table; }
   else if (shoff && num && num < 5000) {
     const names = o + off(stri);
@@ -38,15 +39,25 @@ function elf(b: Uint8Array, o: number): Part {
       held++;
       if (s + len(i) > b.length) past++;
       if (s >= b.length) continue;
-      kids.push(part(r.z(names + r.u32(at(i))) || `section ${i}`, s, e, { note: flags & 4 ? "executable" : flags & 1 ? "writable" : undefined }));
+      const name = r.z(names + r.u32(at(i))) || `section ${i}`, addr = w(at(i) + (wide ? 16 : 12));
+      kids.push(part(name, s, e, { note: flags & 4 ? "executable" : flags & 1 ? "writable" : undefined }));
+      if (flags & 2 && addr) maps.push({ name, offset: s, addr, size: e - s }); // SHF_ALLOC: loaded into memory
       end = Math.max(end, e);
     }
     kids.push(part("Section headers", o + shoff, table));
     end = Math.max(end, table);
     check = past ? { ok: false, text: `It is cut short: ${past} of ${held} sections run past the end of the bytes.` } : { ok: true, text: `All ${held} sections lie inside the file.` };
   }
+  // Load segments are what the loader maps, so they still give addresses when the section table is stripped.
+  const phoff = w(o + (wide ? 32 : 28)), phent = r.u16(o + (wide ? 54 : 42)), phnum = r.u16(o + (wide ? 56 : 44));
+  if (phoff && phnum < 256 && phent === (wide ? 56 : 32)) for (let i = 0; i < phnum && o + phoff + (i + 1) * phent <= b.length; i++) {
+    const q = o + phoff + i * phent;
+    if (r.u32(q) !== 1) continue; // PT_LOAD
+    const off = o + (wide ? r.u64(q + 8) : r.u32(q + 4)), size = Math.min(wide ? r.u64(q + 32) : r.u32(q + 16), Math.max(0, b.length - off));
+    if (size) loads.push({ name: `Load segment ${loads.length + 1}`, offset: off, addr: wide ? r.u64(q + 16) : r.u32(q + 8), size });
+  }
   kids.sort((x, y) => x.start - y.start);
-  return part(`ELF ${type[r.u16(o + 16)] ?? "file"}`, o, Math.min(end, b.length), { check, children: kids, fields: [
+  return part(`ELF ${type[r.u16(o + 16)] ?? "file"}`, o, Math.min(end, b.length), { check, maps: [...maps, ...loads], children: kids, fields: [
     { name: "Machine", value: machine[r.u16(o + 18)] ?? hex(r.u16(o + 18)), at: o + 18, size: 2 }, { name: "Word size", value: wide ? "64-bit" : "32-bit", at: o + 4, size: 1 },
     { name: "Entry point", value: hex(w(o + 24)), at: o + 24, size: wide ? 8 : 4 }, { name: "Sections", value: String(num), at: h + 2, size: 2 }] });
 }
@@ -55,13 +66,15 @@ function pe(b: Uint8Array, o: number): Part {
   if (r.s(p, 4) !== "PE\0\0") throw new RangeError("no PE header");
   const n = r.u16(p + 6), opt = r.u16(p + 20), m = r.u16(p + 4), kids = [part("DOS header and stub", o, p), part("PE headers", p, p + 24 + opt + n * 40)];
   let end = p + 24 + opt + n * 40;
+  const magic = opt >= 2 ? r.u16(p + 24) : 0, base = magic === 0x20b ? r.u64(p + 48) : magic === 0x10b ? r.u32(p + 52) : 0, maps: Mapping[] = [];
   for (let i = 0; i < n; i++) {
     const s = p + 24 + opt + i * 40, len = r.u32(s + 16), at = o + r.u32(s + 20);
     if (!len) continue;
     kids.push(part(r.z(s, 8), at, Math.min(b.length, at + len), { note: r.u32(s + 36) & 0x20000000 ? "executable" : undefined }));
+    if (at < b.length) maps.push({ name: r.z(s, 8), offset: at, addr: base + r.u32(s + 12), size: Math.min(len, b.length - at) });
     end = Math.max(end, at + len);
   }
-  return part("Windows executable", o, Math.min(end, b.length), { children: kids, fields: [
+  return part("Windows executable", o, Math.min(end, b.length), { maps, children: kids, fields: [
     { name: "Machine", value: ({ 0x14c: "x86", 0x8664: "x86-64", 0xaa64: "ARM64" } as Record<number, string>)[m] ?? hex(m), at: p + 4, size: 2 },
     { name: "Built", value: new Date(r.u32(p + 8) * 1000).toISOString().slice(0, 19).replace("T", " "), at: p + 8, size: 4 }] });
 }
