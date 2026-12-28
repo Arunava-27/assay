@@ -4,6 +4,8 @@ import { CLASS_COLOR, KIND_COLOR, RAMP_ENTROPY, RAMP_VALUE, rgb } from "../palet
 import { LINE_FS, LINE_VS, POINTS_FS, POINTS_VS, QUAD_FS, QUAD_VS } from "./shaders";
 
 const F = 1 / Math.tan((28 * Math.PI) / 360);
+/** Guide lines of the entropy lens, in bits per byte. Seven is where compressed and encrypted data begin. */
+export const ENTROPY_LINES = [0, 4, 7, 8];
 const TOP = 52, FOOT = 92; // room for the controls that float over the drawing
 type Cam = { x: number; y: number; dist: number; yaw: number; pitch: number };
 export type ColorMode = "material" | "class" | "value" | "entropy" | "pixels";
@@ -19,7 +21,8 @@ export class Scope {
   private vao: WebGLVertexArrayObject; private lines: WebGLVertexArrayObject; private lineCount = 0;
   private buf: Record<"bytes" | "sel" | "xy", WebGLBuffer>;
   private blocks: WebGLTexture; private tex: WebGLTexture; private fbo: WebGLFramebuffer;
-  private from = [1, 0, 0, 0]; private to = [1, 0, 0, 0]; private t = 1; private birth = 1;
+  /** One weight per lens, in LENSES order. */
+  private from = [1, 0, 0, 0, 0]; private to = [1, 0, 0, 0, 0]; private t = 1; private birth = 1;
   private cam: Cam = { x: 0, y: 0, dist: 4, yaw: 0, pitch: 0 }; private goal: Cam = { ...this.cam };
   private boost = 1; private dim = 0; private dimTo = 0; private focus: [number, number] = [0, 0]; private focusA = 0; private focusTo = 0;
   private mode: ColorMode = "material"; private phase = 0; private bgr = false;
@@ -72,6 +75,7 @@ export class Scope {
     const gl = this.gl;
     this.lineCount = v.length / 4;
     for (const y of [0, 32, 127, 255]) { const q = (y / 128 - 1) * TRACE_Y; v.push(-1, q, 0, 0.22, 1, q, 0, 0.22); }
+    for (const bits of ENTROPY_LINES) { const q = (bits / 4 - 1) * TRACE_Y; v.push(-1, q, 0, bits === 7 ? 0.4 : 0.22, 1, q, 0, bits === 7 ? 0.4 : 0.22); }
     gl.bindVertexArray(this.lines); gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0); gl.bindVertexArray(null);
   }
@@ -96,11 +100,13 @@ export class Scope {
   /** Lay the bytes out again for a window of a different shape. */
   private reshape() {
     if (!this.alive || !this.plan) return;
-    const gl = this.gl, p = (this.plan = plan(this.plan.bytes, ...this.wide, MAX_PARTICLES, this.aspect(), this.sx(), this.fold));
+    const gl = this.gl, blocks = this.plan.blocks, p = (this.plan = plan(this.plan.bytes, ...this.wide, MAX_PARTICLES, this.aspect(), this.sx(), this.fold));
+    p.blocks = blocks;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buf.xy); gl.bufferData(gl.ARRAY_BUFFER, p.xy, gl.STATIC_DRAW);
     this.home();
   }
   setAnalysis(a: Analysis | null) {
+    if (this.plan) this.plan.blocks = a?.blocks; // the entropy lens places bytes by these, on the CPU as on the GPU
     const gl = this.gl, n = Math.ceil((this.plan?.bytes.length ?? 0) / 64), h = Math.max(1, Math.ceil(n / 2048)), d = new Uint8Array(2048 * h * 2);
     if (a) for (let i = 0; i < n; i++) { d[i * 2] = a.blocks[i]; d[i * 2 + 1] = a.kinds[i]; } else d.fill(KINDS.indexOf("dense"));
     gl.bindTexture(gl.TEXTURE_2D, this.blocks); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -154,7 +160,7 @@ export class Scope {
     let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
     const a = Math.floor(start / p.stride), z = Math.max(a + 1, Math.ceil(end / p.stride)), step = Math.max(1, Math.floor((z - a) / 6000)), o = new Float32Array(3);
     for (let i = a; i < z; i += step) { place(this.lens, p, Math.min(i, p.n - 1), o); x0 = Math.min(x0, o[0]); x1 = Math.max(x1, o[0]); y0 = Math.min(y0, o[1]); y1 = Math.max(y1, o[1]); }
-    if (this.lens === "trace") { y0 = -TRACE_Y; y1 = TRACE_Y; }
+    if (this.lens === "trace" || this.lens === "entropy") { y0 = -TRACE_Y; y1 = TRACE_Y; }
     const h = Math.max((y1 - y0) / 2, 0.012), w = Math.max((x1 - x0) / 2, 0.012), full = this.fit(...extent(this.lens, p)), d = Math.min(this.fit(w, h) * 1.12, full);
     this.goal = { x: (x0 + x1) / 2, y: (y0 + y1) / 2 + this.lift(d), dist: d, yaw: 0, pitch: 0 };
     if (this.still) this.cam = { ...this.goal };
@@ -241,11 +247,11 @@ export class Scope {
     const gl = this.gl, p = this.plan;
     if (!p || !this.W || !this.alive) return;
     this.dirty = false; this.matrix();
-    const e = Math.min(1, this.t), s = e * e * (3 - 2 * e), mix = this.from.map((v, i) => v + (this.to[i] - v) * s), add = Math.min(1, mix[1] + mix[3]), U = (n: string) => this.u("p", n);
+    const e = Math.min(1, this.t), s = e * e * (3 - 2 * e), mix = this.from.map((v, i) => v + (this.to[i] - v) * s), add = Math.min(1, mix[1] + mix[3] + mix[4]), U = (n: string) => this.u("p", n);
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.useProgram(this.prog.p);
-    gl.uniformMatrix4fv(U("uMvp"), false, this.mvp); gl.uniform4fv(U("uFrom"), this.from); gl.uniform4fv(U("uTo"), this.to);
+    gl.uniformMatrix4fv(U("uMvp"), false, this.mvp); gl.uniform4fv(U("uFrom"), this.from.slice(0, 4)); gl.uniform4fv(U("uTo"), this.to.slice(0, 4)); gl.uniform1f(U("uFromE"), this.from[4]); gl.uniform1f(U("uToE"), this.to[4]);
     for (const [k, v] of Object.entries({ uT: this.t, uBirth: this.birth, uPx: (F * this.canvas.height) / 2, uDim: this.dim, uBoost: this.boost, uFocusOn: this.focusA, uAdd: add, uDpr: this.dpr, uPlay: this.playAt, uPlayLen: this.playLen })) gl.uniform1f(U(k), v);
     for (const [k, v] of Object.entries({ uN: p.n, uStride: p.stride, uMode: MODES.indexOf(this.mode), uOp: this.treat.op, uKeyLen: Math.min(32, this.treat.key.length), uPhase: this.phase, uBgr: +this.bgr, uBlocks: 0 })) gl.uniform1i(U(k), v);
     gl.uniform1iv(U("uKey"), Int32Array.from({ length: 32 }, (_, i) => this.treat.key[i] ?? 0)); gl.uniform2i(U("uTreat"), this.treat.start, this.treat.end); gl.uniform2f(U("uFocus"), ...this.focus);
@@ -259,6 +265,7 @@ export class Scope {
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.useProgram(this.prog.l); gl.uniformMatrix4fv(this.u("l", "uMvp"), false, this.mvp); gl.bindVertexArray(this.lines);
       if (mix[1] > 0.01) { gl.uniform1f(this.u("l", "uX"), 1); gl.uniform1f(this.u("l", "uA"), mix[1] * mix[1]); gl.drawArrays(gl.LINES, 0, this.lineCount); }
       if (mix[3] > 0.01) { gl.uniform1f(this.u("l", "uX"), p.aspect); gl.uniform1f(this.u("l", "uA"), mix[3] * mix[3]); gl.drawArrays(gl.LINES, this.lineCount, 8); }
+      if (mix[4] > 0.01) { gl.uniform1f(this.u("l", "uX"), p.aspect); gl.uniform1f(this.u("l", "uA"), mix[4] * mix[4]); gl.drawArrays(gl.LINES, this.lineCount + 8, ENTROPY_LINES.length * 2); }
     }
     gl.bindVertexArray(null);
     this.onFrame();

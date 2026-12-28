@@ -1,176 +1,57 @@
-import type { Field, Part } from "./types";
+import { cpio, gzip, rar, sevenZip, tar, zip } from "./formats/archive";
+import { pcap, pcapng, pdf, sqlite } from "./formats/data";
+import { ext, fatVolume, gpt, mbr, squashfs, uimage } from "./formats/disk";
+import { cafebabe, dex, elf, macho, pe, pyc, wasm } from "./formats/exec";
+import { bmp, flac, gif, jpeg, mkv, mp3, mp4, png, riff, tiff } from "./formats/media";
+import { ch, type Format } from "./formats/read";
+import type { Part } from "./types";
 
-type Read = { u8(o: number): number; u16(o: number): number; u32(o: number): number; u64(o: number): number; s(o: number, n: number): string; z(o: number, max?: number): string };
-function reader(b: Uint8Array, le: boolean): Read {
-  const d = new DataView(b.buffer, b.byteOffset, b.byteLength), t = new TextDecoder("latin1");
-  const guard = (o: number, n: number) => { if (o < 0 || o + n > b.length) throw new RangeError("past end"); };
-  return {
-    u8: (o) => (guard(o, 1), d.getUint8(o)), u16: (o) => (guard(o, 2), d.getUint16(o, le)), u32: (o) => (guard(o, 4), d.getUint32(o, le)),
-    u64: (o) => (guard(o, 8), Number(d.getBigUint64(o, le))), s: (o, n) => (guard(o, n), t.decode(b.subarray(o, o + n))),
-    z: (o, max = 64) => { let e = o; while (e < b.length && e < o + max && b[e]) e++; return t.decode(b.subarray(o, e)); },
-  };
-}
-const hex = (n: number) => "0x" + n.toString(16);
-let serial = 0;
-const part = (name: string, start: number, end: number, extra: Partial<Part> = {}): Part => ({ id: `p${serial++}`, name, start, end, ...extra });
-
-function elf(b: Uint8Array, o: number): Part {
-  const wide = b[o + 4] === 2, r = reader(b, b[o + 5] !== 2), w = (a: number) => (wide ? r.u64(a) : r.u32(a));
-  const machine: Record<number, string> = { 3: "x86", 8: "MIPS", 40: "ARM", 62: "x86-64", 183: "ARM64", 243: "RISC-V" };
-  const type: Record<number, string> = { 1: "object", 2: "executable", 3: "shared object", 4: "core dump" };
-  const shoff = w(o + (wide ? 40 : 32)), h = o + (wide ? 58 : 46), size = r.u16(h), num = r.u16(h + 2), stri = r.u16(h + 4);
-  const at = (i: number) => o + shoff + i * size, off = (i: number) => w(at(i) + (wide ? 24 : 16)), len = (i: number) => w(at(i) + (wide ? 32 : 20));
-  const kids = [part("ELF header", o, o + (wide ? 64 : 52))];
-  let end = o + (wide ? 64 : 52);
-  if (shoff && num && num < 5000) {
-    const names = o + off(stri);
-    for (let i = 1; i < num; i++) {
-      const t = r.u32(at(i) + 4);
-      if (t === 8 || !len(i)) continue;
-      const s = o + off(i), e = Math.min(b.length, s + len(i)), flags = w(at(i) + 8);
-      if (s >= b.length) continue;
-      kids.push(part(r.z(names + r.u32(at(i))) || `section ${i}`, s, e, { note: flags & 4 ? "executable" : flags & 1 ? "writable" : undefined }));
-      end = Math.max(end, e);
-    }
-    kids.push(part("Section headers", o + shoff, o + shoff + num * size));
-    end = Math.max(end, o + shoff + num * size);
-  }
-  kids.sort((x, y) => x.start - y.start);
-  return part(`ELF ${type[r.u16(o + 16)] ?? "file"}`, o, Math.min(end, b.length), { children: kids, fields: [
-    { name: "Machine", value: machine[r.u16(o + 18)] ?? hex(r.u16(o + 18)), at: o + 18, size: 2 }, { name: "Word size", value: wide ? "64-bit" : "32-bit", at: o + 4, size: 1 },
-    { name: "Entry point", value: hex(w(o + 24)), at: o + 24, size: wide ? 8 : 4 }, { name: "Sections", value: String(num), at: h + 2, size: 2 }] });
-}
-function pe(b: Uint8Array, o: number): Part {
-  const r = reader(b, true), p = o + r.u32(o + 60);
-  if (r.s(p, 4) !== "PE\0\0") throw new RangeError("no PE header");
-  const n = r.u16(p + 6), opt = r.u16(p + 20), m = r.u16(p + 4), kids = [part("DOS header and stub", o, p), part("PE headers", p, p + 24 + opt + n * 40)];
-  let end = p + 24 + opt + n * 40;
-  for (let i = 0; i < n; i++) {
-    const s = p + 24 + opt + i * 40, len = r.u32(s + 16), at = o + r.u32(s + 20);
-    if (!len) continue;
-    kids.push(part(r.z(s, 8), at, Math.min(b.length, at + len), { note: r.u32(s + 36) & 0x20000000 ? "executable" : undefined }));
-    end = Math.max(end, at + len);
-  }
-  return part("Windows executable", o, Math.min(end, b.length), { children: kids, fields: [
-    { name: "Machine", value: ({ 0x14c: "x86", 0x8664: "x86-64", 0xaa64: "ARM64" } as Record<number, string>)[m] ?? hex(m), at: p + 4, size: 2 },
-    { name: "Built", value: new Date(r.u32(p + 8) * 1000).toISOString().slice(0, 19).replace("T", " "), at: p + 8, size: 4 }] });
-}
-function png(b: Uint8Array, o: number): Part {
-  const r = reader(b, false), kids = [part("Signature", o, o + 8)], fields: Field[] = [];
-  let p = o + 8;
-  for (let type = ""; type !== "IEND";) {
-    const n = r.u32(p);
-    type = r.s(p + 4, 4);
-    if (!/^[A-Za-z]{4}$/.test(type) || p + 12 + n > b.length) throw new RangeError("bad chunk");
-    if (type === "IHDR") fields.push({ name: "Size", value: `${r.u32(p + 8)} × ${r.u32(p + 12)}`, at: p + 8, size: 8 }, { name: "Bit depth", value: String(r.u8(p + 16)), at: p + 16, size: 1 });
-    kids.push(part(type, p, p + 12 + n, { note: ({ IHDR: "image header", IDAT: "compressed pixels", PLTE: "palette", IEND: "end", tEXt: "text" } as Record<string, string>)[type] }));
-    p += 12 + n;
-  }
-  const idat = kids.filter((k) => k.name === "IDAT");
-  if (idat.length === 1) kids[kids.indexOf(idat[0])].children = [part("Pixel stream", idat[0].start + 8, idat[0].end - 4, { inflate: "deflate", note: "zlib" })];
-  return part("PNG image", o, p, { children: kids, fields });
-}
-function zip(b: Uint8Array, o: number): Part {
-  const r = reader(b, true), kids: Part[] = [];
-  let p = o;
-  while (p + 30 < b.length && r.u32(p) === 0x04034b50) {
-    const method = r.u16(p + 8), n = r.u32(p + 18), head = 30 + r.u16(p + 26) + r.u16(p + 28), name = r.s(p + 30, r.u16(p + 26));
-    if (r.u16(p + 6) & 8 && !n) { kids.push(part(name, p, p + head, { note: "streamed, size unknown" })); p += head; break; }
-    const body = p + head;
-    if (body + n > b.length) break;
-    kids.push(part(name, p, body + n, { children: n ? [part("Contents", body, body + n, { note: method === 8 ? "deflate" : method ? `method ${method}` : "stored", inflate: method === 8 ? "deflate-raw" : undefined })] : undefined }));
-    p = body + n;
-  }
-  while (p + 46 < b.length && r.u32(p) === 0x02014b50) p += 46 + r.u16(p + 28) + r.u16(p + 30) + r.u16(p + 32);
-  if (p + 22 <= b.length && r.u32(p) === 0x06054b50) p += 22 + r.u16(p + 20);
-  return part("ZIP archive", o, p, { children: kids, fields: [{ name: "Files", value: String(kids.length) }] });
-}
-function gzip(b: Uint8Array, o: number, limit: number): Part {
-  const r = reader(b, true), f = r.u8(o + 3);
-  if (r.u8(o + 2) !== 8 || f & 0xe0) throw new RangeError("not gzip");
-  let p = o + 10, name = "";
-  if (f & 4) p += 2 + r.u16(p);
-  if (f & 8) { name = r.z(p, 200); if (!/^[\x20-\x7e]+$/.test(name)) throw new RangeError("bad name"); p += name.length + 1; }
-  return part("gzip stream", o, limit, { note: name || undefined, inflate: "gzip", fields: name ? [{ name: "Original name", value: name, at: o + 10, size: name.length }] : undefined });
-}
-function bmp(b: Uint8Array, o: number): Part {
-  const r = reader(b, true), size = r.u32(o + 2), px = r.u32(o + 10), w = r.u32(o + 18), h = r.u32(o + 22) | 0, bits = r.u16(o + 28);
-  if (r.u32(o + 6) || px > size || size + o > b.length || ![1, 4, 8, 16, 24, 32].includes(bits)) throw new RangeError("not BMP");
-  const stride = ((w * bits + 31) >> 5) << 2;
-  return part("BMP image", o, o + size, { children: [part("Headers", o, o + px), part("Pixels", o + px, o + size, { note: `${stride} bytes per row` })],
-    fields: [{ name: "Size", value: `${w} × ${Math.abs(h)}`, at: o + 18, size: 8 }, { name: "Depth", value: `${bits}-bit`, at: o + 28, size: 2 }] });
-}
-function riff(b: Uint8Array, o: number): Part {
-  const r = reader(b, true), end = Math.min(b.length, o + 8 + r.u32(o + 4)), form = r.s(o + 8, 4), kids = [part("RIFF header", o, o + 12)], fields: Field[] = [];
-  if (!/^[A-Z0-9 ]{4}$/.test(form)) throw new RangeError("not RIFF");
-  for (let p = o + 12; p + 8 <= end;) {
-    const id = r.s(p, 4), n = r.u32(p + 4);
-    if (id === "fmt ") fields.push({ name: "Channels", value: String(r.u16(p + 10)), at: p + 10, size: 2 }, { name: "Sample rate", value: `${r.u32(p + 12).toLocaleString("en")} Hz`, at: p + 12, size: 4 }, { name: "Bits", value: String(r.u16(p + 22)), at: p + 22, size: 2 });
-    kids.push(part(id.trim(), p, Math.min(end, p + 8 + n), { note: id === "data" ? "samples" : undefined }));
-    p += 8 + n + (n & 1);
-  }
-  return part(form === "WAVE" ? "WAV audio" : `RIFF ${form}`, o, end, { children: kids, fields });
-}
-function jpeg(b: Uint8Array, o: number): Part {
-  const r = reader(b, false), kids: Part[] = [], fields: Field[] = [];
-  let p = o + 2;
-  for (;;) {
-    if (r.u8(p) !== 0xff) throw new RangeError("bad marker");
-    const m = r.u8(p + 1), n = r.u16(p + 2);
-    if (n < 2 || m < 0xc0) throw new RangeError("bad marker");
-    if (m >= 0xc0 && m <= 0xc2) fields.push({ name: "Size", value: `${r.u16(p + 7)} × ${r.u16(p + 5)}`, at: p + 5, size: 4 });
-    kids.push(part(m >= 0xe0 && m <= 0xef ? `APP${m - 0xe0}` : ({ 0xdb: "Quantisation table", 0xc4: "Huffman table", 0xda: "Scan header", 0xfe: "Comment" } as Record<number, string>)[m] ?? `Marker ${m.toString(16)}`, p, p + 2 + n));
-    p += 2 + n;
-    if (m === 0xda) break;
-  }
-  if (!fields.length) throw new RangeError("no frame header");
-  let e = p;
-  while (e + 1 < b.length && !(b[e] === 0xff && b[e + 1] === 0xd9)) e++;
-  kids.push(part("Pixels", p, e, { note: "compressed" }));
-  return part("JPEG image", o, Math.min(b.length, e + 2), { children: kids, fields });
-}
-function sqlite(b: Uint8Array, o: number): Part {
-  const r = reader(b, false), ps = r.u16(o + 16) === 1 ? 65536 : r.u16(o + 16), n = r.u32(o + 28);
-  if (ps < 512 || ps & (ps - 1)) throw new RangeError("bad page size");
-  const kinds: Record<number, string> = { 2: "index branch", 5: "table branch", 10: "index leaf", 13: "table leaf" }, kids: Part[] = [];
-  for (let i = 0; i < n && o + i * ps < b.length; i++) {
-    const s = o + i * ps, k = kinds[b[s + (i ? 0 : 100)]] ?? "overflow or free", last = kids.at(-1), e = Math.min(b.length, s + ps);
-    if (last && last.note === k) { last.end = e; last.name = `Pages ${last.name.match(/\d+/)![0]} to ${i + 1}`; } else kids.push(part(`Page ${i + 1}`, s, e, { note: k }));
-  }
-  return part("SQLite database", o, Math.min(b.length, o + n * ps), { children: kids.slice(0, 400), fields: [{ name: "Page size", value: String(ps), at: o + 16, size: 2 }, { name: "Pages", value: String(n), at: o + 28, size: 4 }] });
-}
-function wasm(b: Uint8Array, o: number): Part {
-  const names = ["custom", "type", "import", "function", "table", "memory", "global", "export", "start", "element", "code", "data", "data count"], kids = [part("Header", o, o + 8)];
-  let p = o + 8;
-  while (p < b.length) {
-    const id = b[p]; let n = 0, s = 0, q = p + 1;
-    if (id > 12) break;
-    for (;;) { const v = b[q++]; n |= (v & 127) << s; s += 7; if (!(v & 128)) break; if (s > 28) throw new RangeError("bad size"); }
-    if (q + n > b.length) break;
-    kids.push(part(names[id], p, q + n)); p = q + n;
-  }
-  return part("WebAssembly module", o, p, { children: kids });
-}
-
-type Rule = { magic: number[]; run: (b: Uint8Array, o: number, limit: number) => Part };
-const ch = (s: string) => [...s].map((c) => c.charCodeAt(0));
-const RULES: Rule[] = [
-  { magic: [0x7f, ...ch("ELF")], run: elf }, { magic: [0x89, ...ch("PNG"), 13, 10, 26, 10], run: png }, { magic: [...ch("PK"), 3, 4], run: zip },
-  { magic: [0x1f, 0x8b, 8], run: gzip }, { magic: ch("BM"), run: bmp }, { magic: ch("RIFF"), run: riff }, { magic: [0xff, 0xd8, 0xff], run: jpeg },
-  { magic: ch("SQLite format 3\0"), run: sqlite }, { magic: [0, ...ch("asm"), 1, 0, 0, 0], run: wasm }, { magic: ch("MZ"), run: pe },
+/** Every format Assay recognises. A format joins by adding a line here; nothing else needs to know about it.
+ *  Formats sharing a first signature byte are tried in this order. */
+export const FORMATS: Format[] = [
+  { name: "ELF file", magic: [0x7f, ...ch("ELF")], run: elf }, { name: "Windows executable", magic: ch("MZ"), run: pe }, { name: "WebAssembly module", magic: [0, ...ch("asm"), 1, 0, 0, 0], run: wasm },
+  ...[[0xcf, 0xfa, 0xed, 0xfe], [0xce, 0xfa, 0xed, 0xfe], [0xfe, 0xed, 0xfa, 0xcf], [0xfe, 0xed, 0xfa, 0xce]].map((magic) => ({ name: "Mach-O file", magic, run: macho })),
+  { name: "Java class or Mach-O universal binary", magic: [0xca, 0xfe, 0xba, 0xbe], run: cafebabe }, { name: "Android DEX code", magic: [...ch("dex\n")], run: dex }, { name: "Python bytecode", magic: [0x0d, 0x0a], at: 2, start: true, run: pyc },
+  { name: "PNG image", magic: [0x89, ...ch("PNG"), 13, 10, 26, 10], run: png }, { name: "JPEG image", magic: [0xff, 0xd8, 0xff], run: jpeg }, { name: "GIF image", magic: ch("GIF8"), run: gif }, { name: "BMP image", magic: ch("BM"), run: bmp },
+  { name: "TIFF image", magic: [0x49, 0x49, 0x2a, 0], run: tiff }, { name: "TIFF image", magic: [0x4d, 0x4d, 0, 0x2a], run: tiff }, { name: "RIFF file", magic: ch("RIFF"), run: riff },
+  { name: "MP3 audio", magic: ch("ID3"), run: mp3 }, { name: "MP3 audio", magic: [0xff], start: true, run: mp3 }, { name: "FLAC audio", magic: ch("fLaC"), run: flac }, { name: "MP4 video", magic: ch("ftyp"), at: 4, run: mp4 }, { name: "Matroska video", magic: [0x1a, 0x45, 0xdf, 0xa3], run: mkv },
+  { name: "ZIP archive", magic: [...ch("PK"), 3, 4], run: zip }, { name: "gzip stream", magic: [0x1f, 0x8b, 8], run: gzip }, { name: "TAR archive", magic: ch("ustar"), at: 257, run: tar }, { name: "7-Zip archive", magic: [0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c], run: sevenZip },
+  { name: "RAR archive", magic: [...ch("Rar!"), 0x1a, 0x07], run: rar }, { name: "CPIO archive", magic: ch("07070"), run: cpio },
+  { name: "SQLite database", magic: ch("SQLite format 3\0"), run: sqlite }, { name: "PDF document", magic: ch("%PDF-"), run: pdf },
+  ...[[0xd4, 0xc3, 0xb2, 0xa1], [0x4d, 0x3c, 0xb2, 0xa1], [0xa1, 0xb2, 0xc3, 0xd4], [0xa1, 0xb2, 0x3c, 0x4d]].map((magic) => ({ name: "Packet capture", magic, run: pcap })), { name: "Packet capture (pcapng)", magic: [0x0a, 0x0d, 0x0d, 0x0a], run: pcapng },
+  { name: "U-Boot image", magic: [0x27, 0x05, 0x19, 0x56], run: uimage }, { name: "SquashFS filesystem", magic: ch("hsqs"), run: squashfs }, { name: "GPT partition table", magic: ch("EFI PART"), run: gpt },
+  { name: "FAT volume", magic: [0x55, 0xaa], at: 510, run: fatVolume }, { name: "Partition table (MBR)", magic: [0x55, 0xaa], at: 510, run: mbr }, { name: "ext filesystem", magic: [0x53, 0xef], at: 1080, run: ext },
 ];
 
-/** Finds every recognisable format at any offset. A match must parse, not merely share a signature. */
+/** Finds every recognisable format at any offset. A match must parse, not merely share a signature, and parts never overlap. */
 export function carve(b: Uint8Array, boundary: (at: number) => number): Part[] {
-  const out: Part[] = [], first = new Map<number, Rule[]>();
-  for (const r of RULES) first.set(r.magic[0], [...(first.get(r.magic[0]) ?? []), r]);
-  for (let i = 0; i < b.length - 8 && out.length < 500; i++) {
-    const rs = first.get(b[i]);
-    if (!rs) continue;
-    for (const r of rs) {
-      if (!r.magic.every((m, k) => b[i + k] === m)) continue;
-      try { const p = r.run(b, i, boundary(i)); if (p.end - p.start >= 24) { out.push(p); i = p.end - 1; break; } } catch { /* the signature was a coincidence */ }
+  // This loop visits every byte, so it avoids anything per byte that it can: a table lookup, then a plain comparison.
+  const out: Part[] = [], first: (Format[] | undefined)[] = new Array(256);
+  for (const f of FORMATS) (first[f.magic[0]] ??= []).push(f);
+  let floor = 0;
+  for (let i = 0; i < b.length - 1 && out.length < 500; i++) {
+    const fs = first[b[i]];
+    if (!fs) continue;
+    next: for (const f of fs) {
+      const o = i - (f.at ?? 0);
+      if (o < floor || (f.start && o !== 0)) continue;
+      for (let k = 1; k < f.magic.length; k++) if (b[i + k] !== f.magic[k]) continue next;
+      try {
+        const p = f.run(b, o, boundary(o));
+        if (p.end - p.start >= 24 && p.end > i) { out.push(p); floor = p.end; i = p.end - 1; break; }
+      } catch { /* the signature was a coincidence */ }
     }
   }
   return out;
+}
+
+/** Strong signatures (three bytes or more) at the start of the file whose parser rejected what follows. */
+export function falseStarts(b: Uint8Array): { name: string; reason: string }[] {
+  const out = new Map<string, string>();
+  for (const f of FORMATS) {
+    const at = f.at ?? 0;
+    if (f.magic.length < 3 || at + f.magic.length > b.length || f.magic.some((m, k) => b[at + k] !== m)) continue;
+    try { f.run(b, 0, b.length); return []; } catch (e) { if (!out.has(f.name)) out.set(f.name, e instanceof Error ? e.message : String(e)); }
+  }
+  return [...out].map(([name, reason]) => ({ name, reason }));
 }

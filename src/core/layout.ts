@@ -1,10 +1,11 @@
-/** Where each byte sits in each lens. The vertex shader computes the same positions for rows, cube and trace. */
-export const LENSES = ["map", "cube", "rows", "trace"] as const;
+/** Where each byte sits in each lens. The vertex shader computes the same positions for rows, cube, trace and entropy. */
+export const LENSES = ["map", "cube", "rows", "trace", "entropy"] as const;
 export type Lens = (typeof LENSES)[number];
 export interface Plan {
   bytes: Uint8Array; n: number /* particles */; stride: number /* bytes per particle */;
   mw: number; mh: number; mk: number; xy: Uint16Array; inv: Int32Array;
   aspect: number; width: number; lead: number; cols: number; per: number; gap: number; rk: number; rw: number; sx: number /* a byte is this wide for each unit of height */;
+  blocks?: Uint8Array /* entropy per 64 bytes, scaled to 255, once the analysis has it */;
 }
 export const MAX_PARTICLES = 4_000_000;
 export const CUBE = 0.8, TRACE_Y = 0.92;
@@ -52,7 +53,8 @@ export function place(l: Lens, p: Plan, i: number, out: Float32Array): void {
     const j = i + p.lead, r = Math.floor(j / p.width), c = Math.floor(r / p.per);
     out[0] = (c * (p.width + p.gap) + (j % p.width) + 0.5 - p.rw / 2) * p.rk * p.sx; out[1] = (p.per / 2 - (r % p.per) - 0.5) * p.rk;
   } else if (l === "cube") { const o = i * p.stride; for (let a = 0; a < 3; a++) out[a] = (((p.bytes[o + a] ?? 0) + 0.5) / 128 - 1) * CUBE; }
-  else { out[0] = ((i + 0.5) / p.n * 2 - 1) * p.aspect; out[1] = ((p.bytes[i * p.stride] + 0.5) / 128 - 1) * TRACE_Y; }
+  else if (l === "trace") { out[0] = ((i + 0.5) / p.n * 2 - 1) * p.aspect; out[1] = ((p.bytes[i * p.stride] + 0.5) / 128 - 1) * TRACE_Y; }
+  else { out[0] = ((i + 0.5) / p.n * 2 - 1) * p.aspect; out[1] = (((p.blocks?.[(i * p.stride) >> 6] ?? 0) / 255) * 2 - 1) * TRACE_Y; }
 }
 /** The particle under a point of a flat lens, or -1. */
 export function pick(l: Lens, p: Plan, x: number, y: number): number {
@@ -66,7 +68,7 @@ export function pick(l: Lens, p: Plan, x: number, y: number): number {
     const i = (c * p.per + r) * p.width + col - p.lead;
     return i >= 0 && i < p.n ? i : -1;
   }
-  if (l === "trace") { const i = Math.floor(((x / p.aspect + 1) / 2) * p.n); return i >= 0 && i < p.n && Math.abs(y) <= TRACE_Y ? i : -1; }
+  if (l === "trace" || l === "entropy") { const i = Math.floor(((x / p.aspect + 1) / 2) * p.n); return i >= 0 && i < p.n && Math.abs(y) <= TRACE_Y ? i : -1; }
   return -1;
 }
 /** Half-width and half-height of a lens, for framing the camera. */
