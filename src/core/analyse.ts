@@ -1,7 +1,9 @@
 import { guessXor, keyText } from "./decode";
+import { ZIP_KINDS } from "./formats/archive";
 import { carve } from "./parse";
 import { repeatedBlocks } from "./repeats";
 import { entropyBlocks, entropyOf, findPeriod, histogram, segment } from "./stats";
+import { hex, size } from "./units";
 import { BLOCK, KINDS, type Analysis, type Confidence, type Finding, type Module, type Part, type Region } from "./types";
 
 export const KIND_NAME: Record<(typeof KINDS)[number], string> = {
@@ -50,9 +52,10 @@ function discover(b: Uint8Array, regions: Region[], parts: Part[], whole: boolea
   }
   for (const p of parts) if (!whole) add({
     title: p.name, detail: `Embedded at ${hex(p.start)}${p.note ? `: ${p.note}` : ""}`, start: p.start, end: p.end,
-    action: p.inflate ? { do: "inflate", format: p.inflate } : p.name === "WAV audio" ? { do: "listen" } : { do: "open" }, label: p.inflate ? "Decompress" : p.name === "WAV audio" ? "Listen" : "Open",
+    action: p.extract?.op === "inflate" ? { do: "inflate", format: p.extract.format } : p.name === "WAV audio" ? { do: "listen" } : { do: "open" }, label: p.extract?.op === "inflate" ? "Decompress" : p.name === "WAV audio" ? "Listen" : "Open",
     confidence: trust(p), method: "Signature and parser", evidence: p.check?.ok ? p.check.text : p.name === "gzip stream" ? GZIP : UNCHECKED, part: p.id,
   });
+  beyond(b, parts, add);
   for (const r of regions) {
     if (r.end - r.start < 768) continue;
     const owner = inside(r);
@@ -90,12 +93,32 @@ function ecb(b: Uint8Array, r: Region): Omit<Finding, "id"> | null {
   };
 }
 
+/** Bytes a format's readers never see: data after its end, or a second format that other readers find first. */
+function beyond(b: Uint8Array, parts: Part[], add: (f: Omit<Finding, "id">) => void) {
+  const head = parts[0];
+  if (!head || head.start !== 0) return;
+  const zip = parts.find((p) => p !== head && ZIP_KINDS.includes(p.name) && p.end === b.length && p.check?.ok);
+  if (zip) add({ title: `Also a ${zip.name}`, detail: `ZIP readers start from the end of a file, so they open the archive at ${hex(zip.start)}, while other programs see a ${head.name}.`, start: zip.start, end: zip.end, action: { do: "open" }, label: "Open", confidence: "high", method: "Parser", evidence: `A complete ZIP end record sits at the very end of the file. ${zip.check!.text}`, part: zip.id });
+  const t = new TextDecoder("latin1").decode(b.subarray(1, 1024)).indexOf("%PDF-") + 1;
+  if (t > 0 && head.name !== "PDF document") {
+    const tail = new TextDecoder("latin1").decode(b.subarray(Math.max(t, b.length - 2048))).lastIndexOf("%%EOF"), end = tail < 0 ? b.length : Math.max(t, b.length - 2048) + tail + 5;
+    add({ title: "Also a PDF document", detail: `PDF readers accept a header anywhere in the first 1,024 bytes. This one is at ${hex(t)}, inside the ${head.name}.`, start: t, end, action: { do: "open" }, label: "Open", confidence: "medium", method: "Signature", evidence: "A %PDF- header lies within the first 1,024 bytes, and the file ends with %%EOF." });
+  }
+  if (head.end >= b.length || head.name === "gzip stream" || parts.some((p) => p !== head && p.start < b.length && p.end > head.end)) return;
+  let flat = true;
+  for (let i = head.end + 1; i < b.length && flat; i++) flat = b[i] === b[head.end];
+  if (b.length - head.end < 8 || flat) return;
+  add({ title: `Data after the end of the ${head.name}`, detail: `${size(b.length - head.end)} follow its end at ${hex(head.end)}. Programs that open it stop at the end, so they never show these bytes.`,
+    start: head.end, end: b.length, action: { do: "open" }, label: "Open", confidence: head.check?.ok ? "high" : "medium", method: "Parser",
+    evidence: head.check?.ok ? `The structure ends exactly at ${hex(head.end)}. ${head.check.text}` : `The parser reached the end of the ${head.name} at ${hex(head.end)}, but could not verify it.`, part: head.id });
+}
+
 function describe(regions: Region[], parts: Part[], n: number): string {
+  if (parts[0]?.start === 0 && parts[0].name === "Partition table (MBR)") return parts[1]?.name === "GPT partition table" ? "Disk image (GPT)" : "Disk image (MBR)";
   if (parts.length > 1 || regions.length > 6) return "Unknown container";
   const by = new Map<string, number>();
   for (const r of regions) by.set(KIND_NAME[r.kind], (by.get(KIND_NAME[r.kind]) ?? 0) + r.end - r.start);
   const [name, size] = [...by].sort((a, b) => b[1] - a[1])[0] ?? ["Empty file", 0];
   return size > n * 0.6 ? name : "Unknown format";
 }
-export const hex = (n: number, pad = 0) => "0x" + n.toString(16).toUpperCase().padStart(pad, "0");
-export const size = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB` : `${(n / 1048576).toFixed(1)} MB`);
+export { hex, size } from "./units";

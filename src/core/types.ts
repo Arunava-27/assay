@@ -6,8 +6,18 @@ export interface Field { name: string; value: string; at?: number; size?: number
 export interface Check { ok: boolean; text: string }
 /** Where a run of file bytes sits in a program's memory: a section, or a load segment. */
 export interface Mapping { name: string; offset: number; addr: number; size: number }
-/** A named span: a file format element, or something carved out of unknown bytes. maps: for programs, sections first, then segments. */
-export interface Part { id: string; name: string; start: number; end: number; note?: string; fields?: Field[]; children?: Part[]; inflate?: "gzip" | "deflate" | "deflate-raw"; check?: Check; maps?: Mapping[] }
+/** How bytes are made from other bytes. A layer's bytes are always derive(parent's bytes, its record), so any layer can be rebuilt. */
+export type Derivation = { start: number; end: number } & (
+  | { op: "cut" }
+  | { op: "inflate"; format: "gzip" | "deflate" | "deflate-raw" }
+  | { op: "base64" }
+  | { op: "treat"; treat: "xor" | "add" | "rol" | "not"; key: number[] }
+);
+/** A named span: a file format element, or something carved out of unknown bytes. maps: for programs, sections first, then segments.
+ *  extract: how to get the object this part holds, such as an archive member. leaf: extractable, but not worth opening automatically. */
+export interface Part { id: string; name: string; start: number; end: number; note?: string; fields?: Field[]; children?: Part[]; check?: Check; maps?: Mapping[]; extract?: Derivation; leaf?: boolean }
+/** An object found inside another and opened automatically. from: how to make its bytes from its parent's. */
+export interface Nested { name: string; from: Derivation; size: number; format: string; findings: number; sha256: string; children: Nested[]; skipped?: string }
 export type Action = { do: "xor"; key: number[] } | { do: "inflate"; format: "gzip" | "deflate" | "deflate-raw" } | { do: "base64" } | { do: "rows"; width: number; picture?: boolean; bgr?: boolean } | { do: "open" } | { do: "listen" } | { do: "repeats"; size: number } | { do: "none" };
 /** High: verified against the bytes, such as matching checksums. Medium: consistent, but not cross-checked. Low: a weak statistical hint. */
 export type Confidence = "high" | "medium" | "low";
@@ -18,7 +28,7 @@ export interface Finding {
 export interface Module { name: string; status: "done" | "failed"; millis: number; note?: string }
 export interface Analysis {
   format: string; entropy: number; blocks: Uint8Array /* entropy*31.875 per 64 B */; kinds: Uint8Array /* kind per 64 B */;
-  regions: Region[]; parts: Part[]; findings: Finding[]; modules: Module[]; millis: number;
+  regions: Region[]; parts: Part[]; findings: Finding[]; modules: Module[]; millis: number; nested?: Nested[];
 }
 export const BLOCK = 64;
 /** Whether running a finding's action produces a new layer. */

@@ -2,7 +2,7 @@ import { create } from "zustand";
 import * as audio from "./audio";
 import { hex, size } from "./core/analyse";
 import { findAll, parsePattern, type Op } from "./core/decode";
-import { derive, explain, type Derivation } from "./core/derive";
+import { derive, deriveSync, explain, type Derivation } from "./core/derive";
 import type { Lens } from "./core/layout";
 import { sameBytes, type Hashes } from "./core/hash";
 import { Jobs, type Port } from "./core/jobs";
@@ -168,6 +168,15 @@ async function spawn(name: string, d: Derivation) {
 export const decompress = (start: number, end: number, format: "gzip" | "deflate" | "deflate-raw", name?: string) => spawn(name ?? `${format === "gzip" ? "gzip" : "deflate"} at ${hex(start)}`, { op: "inflate", format, start, end });
 export const decode64 = (start: number, end: number) => spawn(`base64 at ${hex(start)}`, { op: "base64", start, end });
 export const cut = (start: number, end: number, name: string) => spawn(name, { op: "cut", start, end });
+export const extract = (name: string, d: Derivation) => spawn(name, d);
+/** Opens an object found inside others, making each layer on the way, so its provenance chain is complete. */
+export function openNested(chain: { name: string; from: Derivation }[]) {
+  for (const n of chain) {
+    const s = current();
+    if (!s) return;
+    try { open(n.name, deriveSync(s.bytes, n.from), s.id, n.from); } catch (e) { return say(e instanceof Error ? e.message : String(e), true); }
+  }
+}
 export function peel() { const { treat } = get(), r = scope(); if (treat) void spawn(`treated at ${hex(r.start)}`, { op: "treat", treat: treat.op, key: treat.key, start: r.start, end: r.end }); }
 export function setRows(width: number, start?: number) { const w = Math.max(1, Math.min(8192, Math.round(width) || 1)); set((s) => ({ width: w, lead: start === undefined ? s.lead % w : (w - (start % w)) % w, fold: start === undefined ? s.fold : !start, phase: 0 })); }
 export function detectRows() {

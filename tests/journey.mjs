@@ -149,6 +149,14 @@ const tests = {
     await heading(p).filter({ hasText: "Repeated 16-byte blocks" }).waitFor();
     await inspector(p).getByRole("button", { name: "Next match" }).waitFor();
   },
+  "objects inside are found, and one opens with its whole chain of layers": async (p) => {
+    await give(p, "nested.zip", readFileSync(new URL("./corpus/nested.zip", import.meta.url))); await heading(p).filter({ hasText: "nested.zip" }).waitFor(); await ready(p);
+    const left = p.getByRole("complementary", { name: "Findings and structure" });
+    await left.getByRole("tab", { name: "Structure" }).click();
+    await left.getByRole("button", { name: "Open gzip stream" }).click(); await heading(p).filter({ hasText: "gzip stream" }).waitFor();
+    assert.deepEqual(await p.getByRole("navigation", { name: "Layers" }).getByRole("button").allTextContents(), ["nested.zip", "bundle.tar", "inner.txt.gz", "gzip stream"]);
+    await inspector(p).getByRole("tab", { name: "Strings" }).click(); await inspector(p).getByText(/flag\{tar_then_gzip\}/).first().waitFor();
+  },
   "a file opened after another starts at its own row width": async (p) => {
     const buf = Buffer.alloc(1500); for (let i = 0; i < 1500; i++) buf[i] = (i * 7919) % 251;
     await give(p, "small.bin", buf); await heading(p).filter({ hasText: "small.bin" }).waitFor(); await ready(p);

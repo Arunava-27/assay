@@ -40,6 +40,8 @@ The app opens on a made-up firmware image with nine layers buried in it.
 - **Values** reads the bytes at the cursor as integers (8 to 64 bits, signed and unsigned), floats, UTF-8 and times, in little or big endian. Times are shown only between 1990 and 2040, so random bytes are not passed off as dates. Click a row to select the bytes it read.
 - **Bytes** shows hex or bits.
 - In ELF and PE programs, `Ctrl+K` with an address such as `0x401000` goes to the file offset that holds it, through the section table or, if that is stripped, the load segments. `+0x100` and `-16` move from the cursor.
+- Objects inside a file (archive members, compressed streams, PDF streams, firmware payloads) are opened and analysed in the background, up to 3 levels deep, 128 MB in all and 4 seconds. They are listed under **Inside** in Structure, and **Open** makes every layer on the way. A limit that stops the search is shown on the object it stopped.
+- Data after a file's end (a PNG with bytes after IEND, a program's overlay) and files that are two formats at once (a GIF that is also a ZIP, a JPEG with a PDF inside its first 1,024 bytes) are reported.
 - Repeated 16-byte blocks among random-looking bytes are reported: the trace a block cipher leaves in ECB mode. **Show copies** selects them, and N steps through them.
 
 ## Evidence and provenance
@@ -70,13 +72,16 @@ On Windows, point `CHROME` at Chrome first, for example in Git Bash: `export CHR
   - `interpret.ts`, `address.ts`, `repeats.ts`: values at an offset, program addresses, repeated blocks.
 - `src/gl`: the particle renderer. The shader and `core/layout.ts` compute the same positions, and a test checks they agree.
 - `src/ui`, `src/store.ts`: interface and state.
+- `src/core/formats`: one parser per format, registered in `src/core/parse.ts`. A parser must check every field it can, because many signatures are short.
 - `scripts/make_specimens.py`: rebuilds the samples (needs Go, numpy and Pillow).
+- `scripts/make_corpus.py`: rebuilds `tests/corpus`, one small file per format plus damaged, nested, appended and polyglot ones (needs Pillow). It writes the same bytes on every run.
 
 ## Limits
 
 - Files up to 64 MB. Above 4 million bytes the drawing samples evenly; analysis, search and the byte view still use every byte.
 - Material labels are statistical guesses. Machine code detection knows x86-64 and ARM64.
 - Key recovery handles repeating XOR keys up to 32 bytes over mostly plain text. It does not break real encryption.
-- Formats parsed: ELF, PE, PNG, JPEG, BMP, WAV, ZIP, gzip, SQLite, WebAssembly.
+- Formats recognised, at any offset, with their structure: ELF, PE, Mach-O (and universal), WebAssembly, Android DEX, Java class, Python bytecode; PNG, JPEG, GIF, BMP, TIFF, WebP; WAV, MP3, FLAC, MP4, Matroska and WebM; ZIP and the formats built on it (Office documents, APK, JAR, EPUB, OpenDocument), gzip, TAR, CPIO, 7-Zip and RAR headers; PDF; SQLite; PCAP and pcapng; MBR, GPT, FAT, ext2/3/4, SquashFS and U-Boot images.
+- 7-Zip and RAR contents, and other compression than gzip, zlib and deflate, are listed but not opened.
 - Marks and settings are remembered. Open files are not, so reopen them after a reload. Marks are saved under the file's SHA-256, so marks made before version 2 do not carry over.
 - Confidence is a judgement from fixed rules, not a probability.

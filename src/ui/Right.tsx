@@ -87,7 +87,7 @@ function SelectionHashes({ start, end }: { start: number; end: number }) {
 /** Images the browser can decode are shown as they are meant to look. */
 function Picture() {
   const spec = useCurrent()!, sel = useStore((s) => s.selection), [url, setUrl] = useState<string | null>(null);
-  const part = spec.analysis?.parts.find((p) => /^(PNG|JPEG|BMP) image$/.test(p.name) && (sel ? p.start === sel.start && p.end === sel.end : p.start === 0));
+  const part = spec.analysis?.parts.find((p) => /^(PNG|JPEG|BMP|GIF|WebP) image$/.test(p.name) && (sel ? p.start === sel.start && p.end === sel.end : p.start === 0));
   useEffect(() => { if (!part) return setUrl(null); const u = URL.createObjectURL(new Blob([spec.bytes.slice(part.start, part.end) as BlobPart], { type: `image/${part.name.split(" ")[0].toLowerCase()}` })); setUrl(u); return () => URL.revokeObjectURL(u); }, [spec, part]);
   return url && part ? <img src={url} alt={`${part.name} decoded`} onError={() => setUrl(null)} className="mt-3 max-h-36 rounded-[3px] border border-line" /> : null;
 }

@@ -1,23 +1,19 @@
 import { hex } from "./analyse";
-import { fromBase64, inflate, keyText, transform, type Op } from "./decode";
+import { fromBase64, inflateSync, keyText, transform } from "./decode";
+import type { Derivation } from "./types";
 
-/** How a layer was made from its parent. A layer's bytes are always derive(parent bytes, its record), so any layer can be rebuilt. */
-export type Derivation = { start: number; end: number } & (
-  | { op: "cut" }
-  | { op: "inflate"; format: "gzip" | "deflate" | "deflate-raw" }
-  | { op: "base64" }
-  | { op: "treat"; treat: Op; key: number[] }
-);
+export type { Derivation };
 
-/** Never writes to b: every operation copies first or reads through a view. */
-export async function derive(b: Uint8Array, d: Derivation): Promise<Uint8Array> {
+/** Never writes to b: every operation copies first or reads through a view. limit caps decompressed output. */
+export function deriveSync(b: Uint8Array, d: Derivation, limit?: number): Uint8Array {
   switch (d.op) {
     case "cut": return b.slice(d.start, d.end);
-    case "inflate": return inflate(b.subarray(d.start, d.end), d.format);
+    case "inflate": return inflateSync(b.subarray(d.start, d.end), d.format, limit);
     case "base64": return fromBase64(b.subarray(d.start, d.end));
     case "treat": return transform(b, d.start, d.end, d.treat, d.key);
   }
 }
+export const derive = async (b: Uint8Array, d: Derivation) => deriveSync(b, d);
 
 /** Reads after "made by", so it starts in lower case. */
 export function explain(d: Derivation): string {

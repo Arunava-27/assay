@@ -2,9 +2,9 @@ import { AnimatePresence, motion } from "motion/react";
 import { useMemo, useState, type ReactNode } from "react";
 import { KIND_NAME, hex, size } from "../core/analyse";
 import { verb } from "../core/derive";
-import type { Part } from "../core/types";
+import type { Nested, Part } from "../core/types";
 import { KIND_COLOR } from "../palette";
-import { activate, close, decompress, editMarks, run, select, selectPart, useCurrent, useStore, type Side, type Specimen } from "../store";
+import { activate, close, editMarks, extract, openNested, run, select, selectPart, useCurrent, useStore, type Side, type Specimen } from "../store";
 import { Icon, Swatch, Tabs, Trust } from "./bits";
 
 const focus = (r: { start: number; end: number } | null) => useStore.setState({ focus: r ? [r.start, r.end] : null });
@@ -27,10 +27,21 @@ function Node({ p, depth, q }: { p: Part; depth: number; q: string }) {
     <div className="row flex h-7 items-center rounded-[4px]" data-on={sel} {...over(p)}>
       <button aria-label={show ? `Collapse ${p.name}` : `Expand ${p.name}`} aria-expanded={show} disabled={!kids.length} onClick={() => setOpen(!open)} className="grid h-full w-5 shrink-0 place-items-center text-mute disabled:!opacity-0" style={{ marginLeft: depth * 13 }}><span className={`transition-transform ${show ? "rotate-90" : ""}`}><Icon n="next" s={10} /></span></button>
       <button onClick={() => selectPart(p)} className="flex h-full min-w-0 flex-1 items-center gap-2 pr-2 text-left"><span className="truncate text-bone">{p.name}</span><span className="truncate text-[11.5px] text-mute">{p.note}</span><span className="ml-auto shrink-0 text-[11.5px] text-mute">{size(p.end - p.start)}</span></button>
-      {p.inflate && <button className="mr-1 rounded-[3px] border border-edge px-1.5 text-[11px] text-bone hover:bg-press" onClick={() => decompress(p.start, p.end, p.inflate!, p.name)}>Open</button>}
+      {p.extract && <button className="mr-1 rounded-[3px] border border-edge px-1.5 text-[11px] text-bone hover:bg-press" title="Open what this holds as a new layer" onClick={() => void extract(p.name, p.extract!)}>Open</button>}
     </div>
     {show && kids.slice(0, 300).map((c) => <Node key={c.id} p={c} depth={depth + 1} q={q} />)}
   </>;
+}
+/** Objects found inside the file. Open makes every layer between here and there, so each keeps its provenance. */
+function Inside({ nodes, path, depth }: { nodes: Nested[]; path: Nested[]; depth: number }) {
+  return <>{nodes.map((n, i) => <div key={i}>
+    <div className="row flex h-7 items-center gap-2 rounded-[4px] pr-1" style={{ paddingLeft: 8 + depth * 13 }} title={n.skipped ?? `${n.findings} findings. SHA-256 ${n.sha256}`}>
+      <span className="truncate text-bone">{n.name}</span><span className={`truncate text-[11.5px] ${n.skipped ? "text-faint" : "text-mute"}`}>{n.skipped ? "not opened" : n.format}</span>
+      <span className="ml-auto shrink-0 text-[11.5px] text-mute">{n.skipped ? "" : size(n.size)}</span>
+      {!n.skipped && <button aria-label={`Open ${n.name}`} onClick={() => openNested([...path, n])} className="mr-1 rounded-[3px] border border-edge px-1.5 text-[11px] text-bone hover:bg-press">Open</button>}
+    </div>
+    <Inside nodes={n.children} path={[...path, n]} depth={depth + 1} />
+  </div>)}</>;
 }
 const match = (p: Part, q: string): boolean => !q || `${p.name} ${p.note ?? ""}`.toLowerCase().includes(q) || !!p.children?.some((c) => match(c, q));
 const Empty = ({ children }: { children: ReactNode }) => <p className="px-2 py-3 text-mute">{children}</p>;
@@ -53,9 +64,10 @@ export function Left() {
               <button onClick={() => select(f.start, f.end, f.title, true)} className="block w-full px-2 py-2 text-left"><span className="flex items-start gap-2 pr-24 font-medium text-bone"><span className="mt-[5px] flex"><Trust c={f.confidence} why={`${f.method}: ${f.evidence}`} /></span><span>{f.title}</span></span><span className="block text-[12px] leading-snug text-mute">{f.detail}</span>{on && <span className="mt-1 block text-[11.5px] leading-snug text-faint">{f.method}. {f.evidence}</span>}</button>
               {f.label && <button onClick={() => run(f)} className="absolute right-2 top-1.5 h-6 rounded-[4px] border border-edge bg-panel px-2 text-[11.5px] font-medium text-bone transition-colors hover:border-bone hover:bg-bone hover:text-[#14150f]">{f.label}</button>}
             </motion.div>); })}</AnimatePresence>
-          {!finds.length && <Empty>{q ? `Nothing matches “${raw}”.` : a.parts.length ? `Recognised as ${a.parts[0].name}. No hidden layers were found. Its parts are under Structure.` : "Nothing recognised. Try the Cube lens: its shape often says what the data is."}</Empty>}</>}
+          {!finds.length && <Empty>{q ? `Nothing matches “${raw}”.` : a.nested?.some((x) => !x.skipped) ? `Recognised as ${a.format}. What it holds was opened and analysed: see Inside, under Structure.` : a.parts.length ? `Recognised as ${a.parts[0].name}. No hidden layers were found. Its parts are under Structure.` : "Nothing recognised. Try the Cube lens: its shape often says what the data is."}</Empty>}</>}
         {a && side === "structure" && <>
           {parts.map((p) => <Node key={p.id} p={p} depth={0} q={q} />)}
+          {!q && !!a.nested?.length && <><h3 className="px-2 pb-1 pt-4 font-medium text-mute" title="Extracted and analysed in the background, up to 3 levels deep">Inside, opened automatically</h3><Inside nodes={a.nested} path={[]} depth={0} /></>}
           {parts.length > 0 && regions.length > 0 && <h3 className="px-2 pb-1 pt-4 font-medium text-mute">Material</h3>}
           {regions.slice(0, 400).map((r) => <button key={r.start} {...over(r)} onClick={() => select(r.start, r.end, KIND_NAME[r.kind], true)} data-on={sel?.start === r.start && sel.end === r.end} className="row flex h-7 w-full items-center gap-2 rounded-[4px] px-2 text-left"><Swatch c={KIND_COLOR[r.kind]} /><span className="truncate">{KIND_NAME[r.kind]}</span><span className="mono ml-auto text-mute">{hex(r.start)}</span><span className="w-14 text-right text-[11.5px] text-mute">{size(r.end - r.start)}</span></button>)}
           {!parts.length && !regions.length && <Empty>Nothing matches “{raw}”.</Empty>}</>}

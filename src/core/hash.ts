@@ -85,3 +85,10 @@ export function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
   return true;
 }
+
+/** Adler-32, as zlib and Android's DEX files use. */
+export function adler32(b: Uint8Array, from = 0, to = b.length): number {
+  let a = 1, s = 0;
+  for (let i = from; i < to;) { const stop = Math.min(to, i + 3800); for (; i < stop; i++) { a += b[i]; s += a; } a %= 65521; s %= 65521; }
+  return ((s << 16) | a) >>> 0;
+}
