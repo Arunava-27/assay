@@ -5,7 +5,7 @@ import { verb } from "../core/derive";
 import { suggest, type Step } from "../core/next";
 import type { Nested, Part } from "../core/types";
 import { KIND_COLOR } from "../palette";
-import { activate, close, editMarks, exportCarved, extract, openNested, repairChecksums, run, select, selectPart, useCurrent, useStore, type Side, type Specimen } from "../store";
+import { SPACES, activate, close, editMarks, exportCarved, extract, openNested, repairChecksums, run, select, selectPart, useCurrent, useStore, type Side, type Specimen } from "../store";
 import { Icon, Swatch, Tabs, Trust } from "./bits";
 import { Lab } from "./Lab";
 
@@ -88,14 +88,15 @@ const match = (p: Part, q: string): boolean => !q || `${p.name} ${p.note ?? ""}`
 const Empty = ({ children }: { children: ReactNode }) => <p className="px-2 py-3 text-mute">{children}</p>;
 
 export function Left() {
-  const spec = useCurrent(), side = useStore((s) => s.side), marks = useStore((s) => s.marks), sel = useStore((s) => s.selection), [raw, setRaw] = useState(""), q = raw.trim().toLowerCase(), a = spec?.analysis;
+  const spec = useCurrent(), side = useStore((s) => s.side), space = useStore((s) => s.space), marks = useStore((s) => s.marks), sel = useStore((s) => s.selection), [raw, setRaw] = useState(""), q = raw.trim().toLowerCase(), a = spec?.analysis;
   const finds = useMemo(() => a?.findings.filter((f) => `${f.title} ${f.detail}`.toLowerCase().includes(q)) ?? [], [a, q]), parts = a?.parts.filter((p) => match(p, q)) ?? [];
   const regions = useMemo(() => a?.regions.filter((r) => KIND_NAME[r.kind].toLowerCase().includes(q)) ?? [], [a, q]), mk = marks.filter((m) => m.name.toLowerCase().includes(q));
   return (
     <div className="flex h-full flex-col">
       <div className="max-h-[34%] shrink-0 overflow-y-auto border-b border-line p-1.5"><Tree depth={0} /></div>
-      <Tabs<Side> label="Explore" value={side} onChange={(v) => useStore.setState({ side: v })} items={[["findings", <>Findings{a && <span className="text-mute">{a.findings.length}</span>}</>], ["structure", "Structure"], ["intel", <>Intel{!!a?.intel?.indicators.length && <span className="text-mute">{a.intel.indicators.length}</span>}</>], ["lab", "Lab"], ["marks", <>Marks{marks.length > 0 && <span className="text-mute">{marks.length}</span>}</>]]} />
-      <div className="shrink-0 p-2 pb-1"><input className="field" value={raw} onChange={(e) => setRaw(e.target.value)} placeholder={`Filter ${side}`} aria-label={`Filter ${side}`} /></div>
+      <p className="shrink-0 px-3 pb-1 pt-2.5 text-[12px] leading-snug text-mute">{SPACES[space].about}</p>
+      {SPACES[space].left.length > 1 && <Tabs<Side> label="Explore" value={side} onChange={(v) => useStore.setState({ side: v })} items={([["findings", <>Findings{a && <span className="text-mute">{a.findings.length}</span>}</>], ["structure", "Structure"], ["intel", <>Intel{!!a?.intel?.indicators.length && <span className="text-mute">{a.intel.indicators.length}</span>}</>], ["lab", "Lab"], ["marks", <>Marks{marks.length > 0 && <span className="text-mute">{marks.length}</span>}</>]] as [Side, ReactNode][]).filter(([k]) => SPACES[space].left.includes(k))} />}
+      {side !== "lab" && <div className="shrink-0 p-2 pb-1"><input className="field" value={raw} onChange={(e) => setRaw(e.target.value)} placeholder={`Filter ${side}`} aria-label={`Filter ${side}`} /></div>}
       <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
         {spec?.status === "reading" && [70, 52, 64, 45].map((w, i) => <div key={i} className="m-2 h-3 animate-pulse rounded-[2px] bg-lift" style={{ width: `${w}%`, animationDelay: `${i * 90}ms` }} />)}
         {a && side === "findings" && <>

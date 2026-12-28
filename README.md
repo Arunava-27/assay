@@ -13,7 +13,20 @@ npm install
 npm start
 ```
 
-Open http://127.0.0.1:4173. Files are read in the browser and never uploaded.
+Open http://127.0.0.1:4173. Files are read in the browser and never uploaded. Assay is for desktop computers: phones, tablets and windows narrower than 1,024 pixels get a message instead.
+
+If Docker is installed, `npm start` also starts it when needed and keeps the analysis tools (radare2, capa, FLOSS, Detect It Easy) running in a container on 127.0.0.1, and Assay connects to them by itself: the header says when they are ready. `ASSAY_GHIDRA=1 npm start` adds Ghidra. `npm run companion:stop` stops the container. Without Docker everything else works, and the header says the tools are offline.
+
+## Finding your way
+
+Four workspaces, switched in the header, each with only what it needs:
+
+- **Overview**: what the file is, what stands out (Findings, with Next steps at the top), and your marks and history.
+- **Structure**: how the file is built, part by part, and the objects found inside it.
+- **Investigate**: decode, unlock and search for hidden data, with Findings and Intel alongside.
+- **Lab**: the real analysis tools in Docker, and sandbox reports.
+
+When an action needs another workspace, such as a next step or **Try the key**, Assay moves there. **More** and **Less** in the inspector show or hide the summary above the bytes.
 
 ## Try this first
 

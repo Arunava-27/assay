@@ -7,6 +7,7 @@ import { findAll, isHexPattern, parsePattern, type Op } from "./core/decode";
 import { derive, deriveSync, explain, type Derivation } from "./core/derive";
 import type { Lens } from "./core/layout";
 import { diff, type Diff } from "./core/diff";
+import { status, type Status } from "./core/lab";
 import { suggest } from "./core/next";
 import { reportJson, reportMarkdown, type ReportInput } from "./core/report";
 import { applyPatches, fromPatchFile, repairs, replaceAll, toPatchFile, type Patch } from "./core/patch";
@@ -27,16 +28,24 @@ export interface Moment { at: number; text: string; layer?: string; range?: [num
 export interface Treat { op: Op; key: number[] }
 export type Side = "findings" | "structure" | "intel" | "lab" | "marks";
 export type Tab = "hex" | "values" | "strings" | "treat" | "code" | "rules";
-interface Prefs { lens: Lens; color: ColorMode; leftW: number; rightW: number; coreH: number; leftOpen: boolean; rightOpen: boolean; side: Side; tab: Tab; hints: boolean; le: boolean; radix: "hex" | "bits" }
+/** The four workspaces. Each shows only the panels it needs, so there is always one clear place to be. */
+export type Space = "overview" | "structure" | "investigate" | "lab";
+export const SPACES: Record<Space, { name: string; about: string; left: Side[]; right: Tab[] }> = {
+  overview: { name: "Overview", about: "What this file is, what stands out, and what to do next.", left: ["findings", "marks"], right: ["hex", "values"] },
+  structure: { name: "Structure", about: "How the file is built, part by part, and what is inside it.", left: ["structure"], right: ["hex", "values", "strings"] },
+  investigate: { name: "Investigate", about: "Decode, unlock and search for hidden data.", left: ["findings", "intel"], right: ["treat", "strings", "code", "rules"] },
+  lab: { name: "Lab", about: "Run real analysis tools and a sandbox on this file.", left: ["lab"], right: ["code", "rules", "hex"] },
+};
+interface Prefs { lens: Lens; color: ColorMode; leftW: number; rightW: number; coreH: number; leftOpen: boolean; rightOpen: boolean; side: Side; tab: Tab; space: Space; details: boolean; hints: boolean; le: boolean; radix: "hex" | "bits" }
 interface State extends Prefs {
   specimens: Specimen[]; active: string | null; selection: Selection | null; hover: number; cursor: number; focus: [number, number] | null;
   width: number; lead: number; fold: boolean; phase: number; bgr: boolean; treat: Treat | null; lasso: boolean; playing: { start: number; end: number; rate: number } | null; playAt: number;
-  history: Moment[]; editing: boolean; redo: Record<string, Patch[]>; compare: { self: string; other: string; diff: Diff } | null;
+  history: Moment[]; companion: { url: string; token: string } | null; tools: Status | null | "offline"; editing: boolean; redo: Record<string, Patch[]>; compare: { self: string; other: string; diff: Diff } | null;
   marks: Mark[]; fly: { start: number; end: number; home?: boolean; tick: number }; palette: string | null; picker: boolean; toast: { text: string; bad?: boolean; tick: number } | null; help: boolean;
 }
 
-const KEY = "assay.prefs", narrow = typeof innerWidth !== "undefined" && innerWidth < 900;
-const defaults: Prefs = { lens: "map", color: "material", leftW: 300, rightW: 348, coreH: 104, leftOpen: true, rightOpen: true, side: "findings", tab: "hex", hints: true, le: true, radix: "hex" };
+const KEY = "assay.prefs", narrow = false; // touch and narrow screens are turned away before the workbench opens
+const defaults: Prefs = { lens: "map", color: "material", leftW: 300, rightW: 348, coreH: 104, leftOpen: true, rightOpen: true, side: "findings", tab: "hex", space: "overview", details: true, hints: true, le: true, radix: "hex" };
 function saved(): Prefs {
   let p = defaults;
   try { p = { ...defaults, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") }; } catch { /* unreadable settings fall back to the defaults */ }
@@ -46,9 +55,20 @@ const store = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.st
 
 export const useStore = create<State>(() => ({
   ...saved(), specimens: [], active: null, selection: null, hover: -1, cursor: 0, focus: null, width: 64, lead: 0, fold: true, phase: 0, bgr: false, treat: null, lasso: false,
-  playing: null, playAt: -1, history: [], editing: false, redo: {}, compare: null, marks: [], fly: { start: 0, end: 0, tick: 0 }, palette: null, picker: false, toast: null, help: false,
+  playing: null, playAt: -1, history: [], companion: null, tools: null, editing: false, redo: {}, compare: null, marks: [], fly: { start: 0, end: 0, tick: 0 }, palette: null, picker: false, toast: null, help: false,
 }));
 const set = useStore.setState, get = useStore.getState;
+/** Keeps the panels and the workspace in agreement. Asking for a panel another workspace has moves there; changing workspace
+ *  shows that workspace's own panels. */
+useStore.subscribe((s, o) => {
+  const sp = SPACES[s.space];
+  if (s.space !== o.space && (!sp.left.includes(s.side) || !sp.right.includes(s.tab))) return set({ side: sp.left.includes(s.side) ? s.side : sp.left[0], tab: sp.right.includes(s.tab) ? s.tab : sp.right[0] });
+  if (s.space === o.space && (!sp.left.includes(s.side) || !sp.right.includes(s.tab))) {
+    const wantTab = s.tab !== o.tab, all = Object.entries(SPACES) as [Space, (typeof SPACES)[Space]][];
+    const fit = all.find(([, x]) => x.left.includes(s.side) && x.right.includes(s.tab)) ?? all.find(([, x]) => (wantTab ? x.right.includes(s.tab) : x.left.includes(s.side)))!;
+    set({ space: fit[0], side: fit[1].left.includes(s.side) ? s.side : fit[1].left[0], tab: fit[1].right.includes(s.tab) ? s.tab : fit[1].right[0] });
+  }
+});
 useStore.subscribe((s, o) => {
   if ((Object.keys(defaults) as (keyof Prefs)[]).some((k) => s[k] !== o[k])) { const p = Object.fromEntries(Object.keys(defaults).map((k) => [k, s[k as keyof Prefs]])); if (narrow) { delete p.leftOpen; delete p.rightOpen; } store(KEY, p); }
 });
@@ -287,6 +307,16 @@ export function applyPatchFile(text: string) {
   if (!s) return;
   if (s.from?.op === "patch") return say("This layer already has edits. Go to the original, then apply the patch.", true);
   try { editBytes(fromPatchFile(text, s.bytes)); log(`Applied a patch to ${s.name}`); } catch (e) { say(e instanceof Error ? e.message : String(e), true); }
+}
+
+/** Finds the tools npm start left running in Docker, from the companion.json it wrote beside the app, and connects to them. */
+export async function findTools() {
+  try {
+    const r = await fetch("./companion.json", { cache: "no-store" });
+    if (!r.ok) return set({ tools: "offline" });
+    const c = (await r.json()) as { url: string; token: string };
+    set({ companion: c, tools: await status(c) });
+  } catch { set({ tools: "offline" }); }
 }
 
 /** Adds to the history. Everything that changes what is open, or finds something, says so here. */

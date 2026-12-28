@@ -13,7 +13,7 @@ import { spectrogram, wavSamples } from "../core/spectrum";
 import { bruteXor, cribXor } from "../core/ctf";
 import { entropyOf, histogram } from "../core/stats";
 import { CLASS_COLOR } from "../palette";
-import { activate, addMark, compareWith, editBytes, openNested, redoEdit, repairChecksums, replaceScope, savePatch, undoEdit, reveal, decodeScope, saveRecipe, solveScope, cut, decode64, decompress, peel, save, scope, say, select, step, useCurrent, useStore, type Tab } from "../store";
+import { SPACES, activate, addMark, compareWith, editBytes, openNested, redoEdit, repairChecksums, replaceScope, savePatch, undoEdit, reveal, decodeScope, saveRecipe, solveScope, cut, decode64, decompress, peel, save, scope, say, select, step, useCurrent, useStore, type Tab } from "../store";
 import { IconBtn, Tabs } from "./bits";
 
 const set = useStore.setState;
@@ -36,7 +36,7 @@ function Histogram({ h, total }: { h: Uint32Array; total: number }) {
 }
 
 export function Right() {
-  const spec = useCurrent(), sel = useStore((s) => s.selection), treat = useStore((s) => s.treat), tab = useStore((s) => s.tab), r = scope(useStore.getState()), later = useDeferredValue(treat);
+  const spec = useCurrent(), sel = useStore((s) => s.selection), treat = useStore((s) => s.treat), tab = useStore((s) => s.tab), space = useStore((s) => s.space), details = useStore((s) => s.details), r = scope(useStore.getState()), later = useDeferredValue(treat);
   const read = useMemo(() => {
     if (!spec) return null;
     const b = later ? transform(spec.bytes, r.start, r.end, later.op, later.key) : null, h = b ? histogram(b) : histogram(spec.bytes, r.start, r.end, sel?.mask), n = b ? b.length : sel?.count ?? spec.bytes.length;
@@ -47,11 +47,12 @@ export function Right() {
   if (!spec || !read) return null;
   return (
     <div className="flex h-full flex-col">
-      <div className="shrink-0 p-3">
+      <div className="max-h-[52%] shrink-0 overflow-y-auto p-3">
         <div className="flex items-start gap-1"><div className="min-w-0 flex-1"><h2 className="truncate text-[15px] font-semibold text-bone">{sel?.name ?? spec.name}</h2>
           <p className="mono truncate text-mute">{sel ? `${hex(sel.start)} to ${hex(sel.end)}` : spec.analysis?.format ?? (spec.status === "reading" ? "Studying" : spec.status === "stopped" ? "Not analysed" : "Analysis failed")}</p></div>
           {sel?.hits && <><IconBtn n="prev" label="Previous match" keys="Shift+N" onClick={() => step(-1)} /><IconBtn n="next" label="Next match" keys="N" onClick={() => step(1)} /></>}
-          <IconBtn n="mark" label="Mark the selection" keys="M" disabled={!sel} onClick={addMark} /><IconBtn n="cut" label="Open the selection as its own layer" keys="O" disabled={!sel} onClick={() => cut(r.start, r.end, `${sel!.name} at ${hex(r.start)}`)} /><IconBtn n="save" label="Save these bytes" onClick={() => save("bytes")} /></div>
+          <IconBtn n="mark" label="Mark the selection" keys="M" disabled={!sel} onClick={addMark} /><IconBtn n="cut" label="Open the selection as its own layer" keys="O" disabled={!sel} onClick={() => cut(r.start, r.end, `${sel!.name} at ${hex(r.start)}`)} /><IconBtn n="save" label="Save these bytes" onClick={() => save("bytes")} /><button aria-pressed={details} onClick={() => set({ details: !details })} title={details ? "Hide the summary, hashes and context" : "Show the summary, hashes and context"} className="h-7 rounded-[4px] px-1.5 text-[11.5px] text-mute hover:bg-lift hover:text-bone">{details ? "Less" : "More"}</button></div>
+        {details && <>
         <dl className="my-3 grid grid-cols-3 gap-3 [&_dd]:text-[17px] [&_dd]:font-medium [&_dd]:text-bone [&_dt]:text-[12px] [&_dt]:text-mute"><div><dt>Size</dt><dd>{size(read.n)}</dd></div><div><dt>Bits per byte</dt><dd data-testid="entropy">{read.e.toFixed(2)}</dd></div><div><dt>Readable</dt><dd data-testid="readable">{Math.round(read.print * 100)}%</dd></div></dl>
         <Histogram h={read.h} total={read.n} />
         <p className="mt-1.5 text-[12px]">{say8(read.e)}</p>
@@ -63,8 +64,9 @@ export function Right() {
         <Context />
         {!sel && <Provenance />}
         {sel && !sel.mask && <SelectionHashes key={`${spec.id}:${sel.start}:${sel.end}`} start={sel.start} end={sel.end} />}
+        </>}
       </div>
-      <div className="border-t border-line"><Tabs<Tab> label="Inspect" value={tab} onChange={(v) => set({ tab: v })} items={[["hex", "Bytes"], ["values", "Values"], ["strings", "Strings"], ["treat", "Treat"], ["code", "Code"], ["rules", "Rules"]]} /></div>
+      <div className="border-t border-line"><Tabs<Tab> label="Inspect" value={tab} onChange={(v) => set({ tab: v })} items={([["hex", "Bytes"], ["values", "Values"], ["strings", "Strings"], ["treat", "Treat"], ["code", "Code"], ["rules", "Rules"]] as [Tab, string][]).filter(([k]) => SPACES[space].right.includes(k))} /></div>
       <div className="min-h-0 flex-1">{tab === "hex" ? <Hex key={spec.id} /> : tab === "values" ? <Values /> : tab === "strings" ? <Strings key={spec.id} /> : tab === "code" ? <Code key={spec.id} /> : tab === "rules" ? <Rules key={spec.id} /> : <TreatPanel />}</div>
     </div>
   );

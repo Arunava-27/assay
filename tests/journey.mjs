@@ -15,6 +15,9 @@ const settled = (p) => p.waitForFunction(() => window.__scope && !window.__scope
 // still open and the old file still showing. Wait for the dialog to close, which happens when the new file becomes active.
 const open = async (p, name) => { await p.keyboard.press("Control+o"); await p.getByRole("button", { name }).click(); await p.getByRole("dialog", { name: "Open a file" }).waitFor({ state: "detached" }); await ready(p); await settled(p); };
 const finding = (p, title) => p.getByRole("complementary", { name: "Findings and structure" }).locator(".row", { hasText: title });
+// Tabs live in workspaces. Go to the tab, switching workspace first if this one does not have it.
+const SPACE_OF = { Findings: "Overview", Marks: "Overview", Structure: "Structure", Intel: "Investigate", Lab: "Lab", Bytes: "Overview", Values: "Overview", Strings: "Structure", Treat: "Investigate", Code: "Investigate", Rules: "Investigate" };
+const tabTo = async (p, name) => { const t = () => p.getByRole("tab", { name: new RegExp(`^${name}`) }); if (!(await t().count())) await p.getByRole("radiogroup", { name: "Workspace" }).getByRole("radio", { name: SPACE_OF[name] }).click(); if (await t().count()) await t().click(); }; // a workspace with one panel shows it without a tab
 const give = async (p, name, buffer) => { await p.keyboard.press("Control+o"); await p.getByTestId("file").setInputFiles({ name, mimeType: "application/octet-stream", buffer }); };
 
 const tests = {
@@ -126,7 +129,7 @@ const tests = {
   },
   "values at the cursor, in either byte order, and as bits": async (p) => {
     await p.keyboard.press("Control+k"); await p.keyboard.type("0x0"); await p.keyboard.press("Enter");
-    await inspector(p).getByRole("tab", { name: "Values" }).click();
+    await tabTo(p, "Values");
     const value = (name) => inspector(p).getByRole("row", { name: new RegExp(`^${name} `) }).getByRole("cell").nth(1);
     await p.getByRole("radio", { name: "Little endian" }).click();
     assert.equal(await value("Unsigned 32").textContent(), String(0x5254534b)); // "KSTR"
@@ -134,7 +137,7 @@ const tests = {
     assert.equal(await value("Unsigned 32").textContent(), String(0x4b535452));
     await inspector(p).getByRole("row", { name: /^Unsigned 32 / }).click(); await heading(p).filter({ hasText: "Unsigned 32 at 0x0" }).waitFor();
     assert.match(await inspector(p).locator("p.mono").first().textContent(), /^0x0 to 0x4$/);
-    await inspector(p).getByRole("tab", { name: "Bytes" }).click(); await inspector(p).getByRole("radio", { name: "Bits" }).click();
+    await tabTo(p, "Bytes"); await inspector(p).getByRole("radio", { name: "Bits" }).click();
     assert.equal(await p.locator("[aria-label=Bytes] [data-at='0']").first().textContent(), "01001011");
   },
   "program addresses and relative jumps": async (p) => {
@@ -143,7 +146,7 @@ const tests = {
     await p.keyboard.press("Control+k"); await p.keyboard.type(entry);
     await p.getByRole("option", { name: new RegExp(`^Go to address ${entry} .*\\.text`) }).click();
     await heading(p).filter({ hasText: `Address ${entry}` }).waitFor();
-    await inspector(p).getByRole("tab", { name: "Values" }).click();
+    await tabTo(p, "Values");
     assert.match(await inspector(p).getByRole("row", { name: /^Address / }).textContent(), new RegExp(`${entry} in \\.text`));
     const at = Number(await p.evaluate(() => document.querySelector("[aria-label=Inspector] p.mono").textContent.split(" ")[0]));
     await p.keyboard.press("Control+k"); await p.keyboard.type("+0x10"); await p.keyboard.press("Enter");
@@ -160,10 +163,10 @@ const tests = {
   "objects inside are found, and one opens with its whole chain of layers": async (p) => {
     await give(p, "nested.zip", readFileSync(new URL("./corpus/nested.zip", import.meta.url))); await heading(p).filter({ hasText: "nested.zip" }).waitFor(); await ready(p);
     const left = p.getByRole("complementary", { name: "Findings and structure" });
-    await left.getByRole("tab", { name: "Structure" }).click();
+    await tabTo(p, "Structure");
     await left.getByRole("button", { name: "Open gzip stream" }).click(); await heading(p).filter({ hasText: "gzip stream" }).waitFor();
     assert.deepEqual(await p.getByRole("navigation", { name: "Layers" }).getByRole("button").allTextContents(), ["nested.zip", "bundle.tar", "inner.txt.gz", "gzip stream"]);
-    await inspector(p).getByRole("tab", { name: "Strings" }).click(); await inspector(p).getByText(/flag\{tar_then_gzip\}/).first().waitFor();
+    await tabTo(p, "Strings"); await inspector(p).getByText(/flag\{tar_then_gzip\}/).first().waitFor();
   },
   "the entropy lens plots randomness against position": async (p) => {
     await p.keyboard.press("5"); await settled(p); await p.waitForTimeout(400);
@@ -176,7 +179,7 @@ const tests = {
     assert.ok(a > 0 && z < box.width && Math.abs((a + z) / 2 - box.width / 2) < box.width * 0.05, `the selection is centred and whole: ${a} to ${z} of ${box.width}`);
   },
   "embedded files export as a verified bundle": async (p) => {
-    await p.getByRole("complementary", { name: "Findings and structure" }).getByRole("tab", { name: "Structure" }).click();
+    await tabTo(p, "Structure");
     const [d] = await Promise.all([p.waitForEvent("download"), p.getByRole("button", { name: "Export carved files" }).click()]);
     assert.equal(d.suggestedFilename(), "kestrel-fw.bin.carved.zip");
     const z = unzipSync(readFileSync(await d.path())), m = JSON.parse(new TextDecoder().decode(z["manifest.json"]));
@@ -195,7 +198,7 @@ const tests = {
     await finding(p, "Decodes to a flag").getByRole("button", { name: "Open" }).click(); await heading(p).filter({ hasText: "ROT13" }).waitFor();
     const trail = () => p.getByRole("navigation", { name: "Layers" }).getByRole("button").allTextContents();
     assert.deepEqual(await trail(), ["challenge.txt", "base64", "gzip", "hex", "ROT13"]);
-    await inspector(p).getByRole("tab", { name: "Strings" }).click(); await inspector(p).getByText(/flag\{chained_decoders_work\}/).first().waitFor();
+    await tabTo(p, "Strings"); await inspector(p).getByText(/flag\{chained_decoders_work\}/).first().waitFor();
     const [d] = await Promise.all([p.waitForEvent("download"), inspector(p).getByRole("button", { name: "Save recipe" }).click()]), recipe = JSON.parse(readFileSync(await d.path(), "utf8"));
     assert.deepEqual(recipe.steps.map((x) => x.name), ["base64", "gzip", "hex", "ROT13"]);
     await p.getByRole("navigation", { name: "Layers" }).getByRole("button", { name: "challenge.txt" }).click(); await heading(p).filter({ hasText: "challenge.txt" }).waitFor();
@@ -203,22 +206,22 @@ const tests = {
   },
   "the Treat tab decodes, brute-forces single-byte XOR and recovers a key from known text": async (p) => {
     await finding(p, "Hidden with a repeating key").locator("button").first().click(); await heading(p).filter({ hasText: "Hidden with a repeating key" }).waitFor();
-    await inspector(p).getByRole("tab", { name: "Treat" }).click();
+    await tabTo(p, "Treat");
     await inspector(p).getByLabel("Known text", { exact: true }).fill("relay.example.net"); await inspector(p).getByRole("button", { name: "Recover key from known text" }).click();
     await p.waitForFunction(() => document.querySelector("[aria-label='Key as text or hex']")?.value === "MAGPIE7!", null, { timeout: 8000 });
     const one = Buffer.from("the relay keeps its notes here, and nothing else. ".repeat(8)).map((v) => v ^ 0x5a);
     await give(p, "single.bin", one); await heading(p).filter({ hasText: "single.bin" }).waitFor(); await ready(p);
-    await inspector(p).getByRole("tab", { name: "Treat" }).click(); await inspector(p).getByRole("button", { name: "Try every single-byte key" }).click();
+    await tabTo(p, "Treat"); await inspector(p).getByRole("button", { name: "Try every single-byte key" }).click();
     await inspector(p).getByRole("button", { name: /^5a .*the relay/ }).click();
     assert.equal(await inspector(p).getByLabel("Key as text or hex").inputValue(), "Z"); // 0x5A is printable, so the key reads as text
     await give(p, "words.txt", Buffer.from("01100110 01101100 01100001 01100111")); await heading(p).filter({ hasText: "words.txt" }).waitFor(); await ready(p);
-    await inspector(p).getByRole("tab", { name: "Treat" }).click(); await inspector(p).getByRole("button", { name: "binary", exact: true }).click();
-    await heading(p).filter({ hasText: "binary" }).waitFor(); await inspector(p).getByRole("tab", { name: "Strings" }).click();
+    await tabTo(p, "Treat"); await inspector(p).getByRole("button", { name: "binary", exact: true }).click();
+    await heading(p).filter({ hasText: "binary" }).waitFor(); await tabTo(p, "Strings");
   },
   "pictures give up their lowest bits and metadata, and sound shows its spectrogram": async (p) => {
     await give(p, "lsb.png", readFileSync(new URL("./corpus/lsb.png", import.meta.url))); await heading(p).filter({ hasText: "lsb.png" }).waitFor(); await ready(p);
     await finding(p, "Hidden in the lowest bits").getByRole("button", { name: "Open" }).click(); await heading(p).filter({ hasText: "Lowest bits (RGB)" }).waitFor();
-    await inspector(p).getByRole("tab", { name: "Strings" }).click(); await inspector(p).getByText(/flag\{lsb_in_the_low_bits\}/).first().waitFor();
+    await tabTo(p, "Strings"); await inspector(p).getByText(/flag\{lsb_in_the_low_bits\}/).first().waitFor();
     await give(p, "exif.jpg", readFileSync(new URL("./corpus/exif.jpg", import.meta.url))); await heading(p).filter({ hasText: "exif.jpg" }).waitFor(); await ready(p);
     await inspector(p).getByText("Kestrel Optics KO-7").waitFor(); await inspector(p).getByText("51.5000, -0.1275").waitFor();
     await open(p, /Bells/); await inspector(p).getByRole("img", { name: /^Spectrogram, 0 to 11,025 Hz/ }).waitFor();
@@ -227,13 +230,13 @@ const tests = {
     await give(p, "suspicious.exe", readFileSync(new URL("./corpus/suspicious.exe", import.meta.url))); await heading(p).filter({ hasText: "suspicious.exe" }).waitFor(); await ready(p);
     await finding(p, "May inject code into other processes").waitFor(); await finding(p, "May inject code into other processes").getByText(/ATT&CK T1055/).waitFor();
     const left = p.getByRole("complementary", { name: "Findings and structure" });
-    await left.getByRole("tab", { name: "Intel" }).click();
+    await tabTo(p, "Intel");
     await left.getByRole("button", { name: /^URL http:\/\/update\.kestrel-relay\.example\/payload\.bin/ }).click();
     await heading(p).filter({ hasText: "URL" }).waitFor();
     await left.getByText("KERNEL32.dll").waitFor(); await left.getByText("VirtualAllocEx").waitFor();
-    await inspector(p).getByRole("tab", { name: "Code" }).click(); await inspector(p).getByRole("button", { name: "Go to the entry point" }).click();
+    await tabTo(p, "Code"); await inspector(p).getByRole("button", { name: "Go to the entry point" }).click();
     await inspector(p).getByRole("button", { name: /^140001000 .*push rbp$/ }).waitFor(); await inspector(p).getByRole("button", { name: /^140001001 .*mov rbp, rsp$/ }).waitFor();
-    await inspector(p).getByRole("tab", { name: "Rules" }).click();
+    await tabTo(p, "Rules");
     await inspector(p).getByLabel("YARA rules").fill('rule relay { strings: $u = "kestrel-relay" condition: #u == 2 }');
     await inspector(p).getByRole("button", { name: "Run rules" }).click();
     await inspector(p).getByText("1 rule matched").waitFor(); await inspector(p).getByRole("button", { name: /^\$u at 0x/ }).first().click();
@@ -242,9 +245,9 @@ const tests = {
   "the lab: companion tools, and a sandbox report matched to the file": async (p) => {
     await give(p, "suspicious.exe", readFileSync(new URL("./corpus/suspicious.exe", import.meta.url))); await heading(p).filter({ hasText: "suspicious.exe" }).waitFor(); await ready(p);
     const left = p.getByRole("complementary", { name: "Findings and structure" });
-    await left.getByRole("tab", { name: "Lab" }).click();
-    await left.getByLabel("Companion address").fill("http://127.0.0.1:7399"); await left.getByLabel("Companion token").fill("e2e-token");
-    await left.getByRole("button", { name: "Connect" }).click();
+    // The harness wrote companion.json, as npm start does: the header says the tools are ready, and the Lab is connected without asking.
+    await p.getByRole("button", { name: "3 tools ready" }).click();
+    await left.getByText("The tools are running in Docker").waitFor();
     await left.getByRole("button", { name: "Run capa" }).click();
     await left.getByRole("button", { name: /inject thread.*T1055/ }).click(); await heading(p).filter({ hasText: "inject thread" }).waitFor();
     assert.match(await inspector(p).locator("p.mono").first().textContent(), /^0x400 to /);
@@ -267,7 +270,7 @@ const tests = {
     await ctx.getByRole("button", { name: /^URL / }).waitFor();
     await box.getByRole("button", { name: "Stop comparing" }).click();
     const left = p.getByRole("complementary", { name: "Findings and structure" });
-    await left.getByRole("tab", { name: "Marks" }).click();
+    await tabTo(p, "Marks");
     await left.getByRole("button", { name: /Compared patched\.exe with suspicious\.exe/ }).waitFor();
     await left.getByRole("button", { name: /^Opened suspicious\.exe/ }).click(); await heading(p).filter({ hasText: "suspicious.exe" }).waitFor();
   },
@@ -338,38 +341,44 @@ const tests = {
     await p.keyboard.press(" "); await p.getByRole("button", { name: "Listen to the file" }).waitFor(); assert.equal(await p.evaluate(() => window.__scope.playAt), -1);
   },
   "structure, strings, filters and downloads": async (p) => {
-    await open(p, /Linux program/); await p.getByRole("tab", { name: "Structure" }).click(); await p.getByLabel("Filter structure").fill(".text"); await p.getByRole("button", { name: /^\.text/ }).click();
+    await open(p, /Linux program/); await tabTo(p, "Structure"); await p.getByLabel("Filter structure").fill(".text"); await p.getByRole("button", { name: /^\.text/ }).click();
     await heading(p).filter({ hasText: ".text" }).waitFor();
-    await p.keyboard.press("Escape"); await p.keyboard.press("Escape"); await p.getByRole("tab", { name: "Strings" }).click(); await p.getByLabel("Filter strings").fill("cannot read manifest");
+    await p.keyboard.press("Escape"); await p.keyboard.press("Escape"); await tabTo(p, "Strings"); await p.getByLabel("Filter strings").fill("cannot read manifest");
     await p.getByRole("button", { name: /courier: cannot read manifest/ }).first().waitFor();
     const [d] = await Promise.all([p.waitForEvent("download"), p.getByRole("button", { name: "Save these bytes" }).click()]); assert.match(d.suggestedFilename(), /^courier\./);
     await open(p, /Bitmap/); await p.getByAltText("BMP image decoded").waitFor(); assert.equal(await p.getByAltText("BMP image decoded").evaluate((i) => i.naturalWidth), 720);
     await p.getByLabel("Colour").selectOption("entropy"); await p.getByText("OrderedRandom").waitFor();
   },
   "bad input is explained and nothing breaks": async (p) => {
-    await p.getByRole("tab", { name: "Treat" }).click(); await p.getByRole("button", { name: "gzip", exact: true }).click(); await p.getByRole("alert").filter({ hasText: "not a valid compressed stream" }).waitFor();
+    await tabTo(p, "Treat"); await p.getByRole("button", { name: "gzip", exact: true }).click(); await p.getByRole("alert").filter({ hasText: "not a valid compressed stream" }).waitFor();
     await p.keyboard.press("Control+o"); await p.getByTestId("file").setInputFiles({ name: "nothing.bin", mimeType: "application/octet-stream", buffer: Buffer.alloc(0) }); await p.getByRole("alert").filter({ hasText: "is empty" }).waitFor();
     await p.getByTestId("file").setInputFiles({ name: "tiny.bin", mimeType: "application/octet-stream", buffer: Buffer.from([1]) }); await ready(p); await heading(p).filter({ hasText: "tiny.bin" }).waitFor();
     for (const k of ["2", "3", "4", "1"]) { await p.keyboard.press(k); await p.waitForTimeout(120); }
     await p.getByRole("button", { name: "Close tiny.bin" }).click(); await p.getByRole("button", { name: "Close kestrel-fw.bin" }).click(); await p.getByRole("dialog", { name: "Open a file" }).waitFor();
   },
-  "phone: panels open over the drawing and nothing overflows": async (p) => {
+  "phone: phones, tablets and narrow windows are turned away": async (p) => {
+    await p.getByRole("alert").filter({ hasText: "Make this window wider" }).waitFor();
+    const t = await (await b.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true, isMobile: true })).newPage();
+    await t.goto(URL_); await t.getByRole("heading", { name: "Assay needs a desktop computer" }).waitFor(); await t.context().close();
+  },
+  "the smallest desktop window: nothing overflows, every workspace fits": async (p) => {
     assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    await p.getByRole("button", { name: "Findings panel" }).click(); await finding(p, "gzip stream").waitFor(); await p.getByRole("button", { name: "Findings panel" }).click();
-    await p.getByRole("button", { name: "Inspector panel" }).click(); await heading(p).waitFor();
+    for (const w of ["Structure", "Investigate", "Lab", "Overview"]) { await p.getByRole("radiogroup", { name: "Workspace" }).getByRole("radio", { name: w }).click(); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), w); }
+    await tabTo(p, "Treat"); await inspector(p).getByRole("button", { name: "Solve: look for a flag" }).waitFor();
   },
 };
 // A companion with stand-in tools, for the lab test. It only listens on 127.0.0.1.
 const stub = (t) => JSON.stringify(["node", fileURLToPath(new URL("./stubs/tool.mjs", import.meta.url)), t]);
+(await import("node:fs")).writeFileSync(new URL("../dist/companion.json", import.meta.url), JSON.stringify({ url: "http://127.0.0.1:7399", token: "e2e-token" }));
 const companion = spawn(process.execPath, [fileURLToPath(new URL("../companion/assay-companion.mjs", import.meta.url))], { env: { ...process.env, ASSAY_PORT: "7399", ASSAY_TOKEN: "e2e-token", ASSAY_TOOL_CAPA: stub("capa"), ASSAY_TOOL_FLOSS: stub("floss"), ASSAY_TOOL_RADARE2: stub("r2") }, stdio: "ignore" });
 let bad = 0;
 const only = process.argv[2], list = Object.entries(tests).filter(([n]) => !only || n.includes(only));
 const one = async ([name, run]) => {
-  const phone = name.startsWith("phone"), c = await b.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }, acceptDownloads: true }), p = await c.newPage(), errors = [];
+  const phone = name.startsWith("phone"), small = name.startsWith("the smallest"), c = await b.newContext({ viewport: phone ? { width: 390, height: 844 } : small ? { width: 1024, height: 700 } : { width: 1440, height: 900 }, acceptDownloads: true }), p = await c.newPage(), errors = [];
   p.setDefaultTimeout(9000); p.on("pageerror", (e) => errors.push(e.message)); p.on("console", (m) => m.type() === "error" && errors.push(m.text()));
-  try { await p.goto(URL_); await p.locator("header").waitFor(); await p.waitForFunction(() => window.__scope?.plan); await ready(p); await settled(p); await run(p); assert.deepEqual(errors, []); console.log("ok   ", name); }
+  try { await p.goto(URL_); if (phone) { await run(p); assert.deepEqual(errors, []); console.log("ok   ", name); await c.close(); return; } await p.locator("header").waitFor(); await p.waitForFunction(() => window.__scope?.plan); await ready(p); await settled(p); await run(p); assert.deepEqual(errors, []); console.log("ok   ", name); }
   catch (e) { bad++; console.log("FAIL ", name, "\n      ", e.message.split("\n").slice(0, 6).join("\n       "), errors); }
   await c.close();
 };
 for (let i = 0; i < list.length; i += 3) await Promise.all(list.slice(i, i + 3).map(one));
-companion.kill(); await b.close(); console.log(bad ? `${bad} failed` : `${list.length} passed`); process.exit(bad ? 1 : 0);
+companion.kill(); (await import("node:fs")).rmSync(new URL("../dist/companion.json", import.meta.url), { force: true }); await b.close(); console.log(bad ? `${bad} failed` : `${list.length} passed`); process.exit(bad ? 1 : 0);

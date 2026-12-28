@@ -1,8 +1,8 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { toOffset } from "../core/address";
 import { hex } from "../core/analyse";
 import { parseCape, parseCapa, parseDie, parseFloss, parseFunctions, runTool, sandboxReport, status, submitSandbox, type Companion, type Proc, type Status } from "../core/lab";
-import { say, select, useCurrent } from "../store";
+import { say, select, useCurrent, useStore } from "../store";
 
 const H = ({ children }: { children: ReactNode }) => <h3 className="px-2 pb-1 pt-3 font-medium text-mute">{children}</h3>;
 const keep = (k: string, v: string) => { try { sessionStorage.setItem(k, v); } catch { /* not kept */ } }, kept = (k: string, d: string) => { try { return sessionStorage.getItem(k) ?? d; } catch { return d; } };
@@ -10,6 +10,8 @@ const keep = (k: string, v: string) => { try { sessionStorage.setItem(k, v); } c
 /** Tools that cannot run in a browser, through the companion on this computer, and a sandbox's account of running the file. */
 export function Lab() {
   const spec = useCurrent()!, a = spec.analysis, [c, setC] = useState<Companion>(() => ({ url: kept("assay.companion", "http://127.0.0.1:7373"), token: kept("assay.token", "") }));
+  const found = useStore((s) => s.companion), tools = useStore((s) => s.tools);
+  useEffect(() => { if (found) { setC(found); if (tools && tools !== "offline") setSt(tools); } }, [found, tools]);
   const [st, setSt] = useState<Status | null>(null), [busy, setBusy] = useState(""), [out, setOut] = useState<Record<string, unknown>>({}), [report, setReport] = useState<ReturnType<typeof parseCape> | null>(null), [agree, setAgree] = useState(false);
   const at = (addr: number | undefined, size: number, name: string) => { if (addr === undefined) return; const o = a ? toOffset(a, addr) : null; if (o) select(o.offset, o.offset + Math.max(1, size), name, true); else say(`${hex(addr)} is not inside any section of this file.`, true); };
   const connect = async () => { keep("assay.companion", c.url); keep("assay.token", c.token); try { setSt(await status(c)); } catch (e) { setSt(null); say(e instanceof Error ? e.message : String(e), true); } };
@@ -25,12 +27,12 @@ export function Lab() {
   };
   const fns = ["radare2", "rizin", "ghidra"].flatMap((t) => (out[t] ? parseFunctions(out[t]).map((f) => ({ ...f, by: t })) : []));
   return <div className="pb-4 text-[12.5px]">
-    <H>Companion</H>
-    <p className="px-2 pb-2 text-[12px] text-mute">Runs tools that cannot run in a browser, on this computer. Start it with <span className="mono text-ink">npm run companion</span>, then paste the token it prints. It never runs the file.</p>
-    <div className="flex flex-col gap-1.5 px-2">
+    <H>Analysis tools</H>
+    <p className="px-2 pb-2 text-[12px] text-mute">{found && st ? "The tools are running in Docker, started by npm start. They read the file; they never run it." : <>Real analysis tools, in Docker. <span className="mono text-ink">npm start</span> starts them with Docker running, and Assay connects by itself. Or start <span className="mono text-ink">npm run companion</span> and connect here.</>}</p>
+    {!(found && st) && <div className="flex flex-col gap-1.5 px-2">
       <input className="field" aria-label="Companion address" value={c.url} onChange={(e) => setC({ ...c, url: e.target.value })} />
       <div className="flex gap-1.5"><input className="field mono" aria-label="Companion token" type="password" placeholder="Token" value={c.token} onChange={(e) => setC({ ...c, token: e.target.value })} /><button className="btn" onClick={() => void connect()}>Connect</button></div>
-    </div>
+    </div>}
     {st && <div className="mt-2 flex flex-col gap-1 px-2">{st.tools.map((t) => <div key={t.name} className="flex items-center gap-2"><span className={t.available ? "text-bone" : "text-faint"}>{t.label}</span>
       {t.available ? <button className="btn ml-auto !h-6 !px-2 text-[11.5px]" aria-label={`Run ${t.label}`} disabled={!!busy} onClick={() => void run(t.name)}>{busy === t.name ? "Running" : "Run"}</button> : <a className="ml-auto text-[11.5px] text-mute underline" href={t.install} target="_blank" rel="noreferrer">not installed</a>}</div>)}</div>}
 
