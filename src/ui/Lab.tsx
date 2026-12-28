@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { toOffset } from "../core/address";
 import { hex } from "../core/analyse";
-import { parseCape, parseCapa, parseDie, parseFloss, parseFunctions, runTool, sandboxReport, status, submitSandbox, type Companion, type Proc, type Status } from "../core/lab";
+import { parseCape, parseCapa, parseDie, parseTranscript, parseFloss, parseFunctions, runTool, sandboxReport, status, submitSandbox, type Companion, type Proc, type Status } from "../core/lab";
 import { say, select, useCurrent, useStore } from "../store";
 
 const H = ({ children }: { children: ReactNode }) => <h3 className="px-2 pb-1 pt-3 font-medium text-mute">{children}</h3>;
@@ -39,6 +39,9 @@ export function Lab() {
     {!!fns.length && <><H>Functions</H>{fns.slice(0, 2000).map((f, i) => <button key={i} onClick={() => at(f.addr, f.size, f.name)} className="row mono flex w-full gap-2 rounded-[3px] px-2 py-[2px] text-left"><span className="text-faint">{f.addr.toString(16)}</span><span className="truncate text-ink">{f.name}</span><span className="ml-auto text-faint">{f.by}</span></button>)}</>}
     {!!out.capa && <><H>capa</H>{parseCapa(out.capa).map((r) => <button key={r.rule} onClick={() => at(r.addresses[0], 1, r.rule)} className="row block w-full rounded-[4px] px-2 py-1 text-left"><span className="block text-bone">{r.rule}</span><span className="block text-[11.5px] text-mute">{r.namespace}{r.attack.length ? ` · ATT&CK ${r.attack.join(", ")}` : ""}{r.mbc.length ? ` · MBC ${r.mbc.join(", ")}` : ""}</span></button>)}</>}
     {!!out.floss && <><H>FLOSS</H>{parseFloss(out.floss).filter((x) => x.kind !== "Static").slice(0, 1000).map((x, i) => <button key={i} onClick={() => (x.offset !== undefined ? select(x.offset, x.offset + x.text.length, x.kind, true) : at(x.addr, 1, `${x.kind} string`))} className="row flex w-full gap-2 rounded-[3px] px-2 py-[2px] text-left"><span className="w-16 shrink-0 text-mute">{x.kind}</span><span className="mono min-w-0 break-all text-ink">{x.text}</span></button>)}</>}
+    {!!out.transcribe && (() => { const t = parseTranscript(out.transcribe); return <><H>Speech{t.language ? `, in ${t.language}` : ""}</H>
+      {t.lines.length ? <><button className="btn mx-2 mb-1 !h-6 !px-2 text-[11.5px]" onClick={() => void navigator.clipboard?.writeText(t.lines.map((l) => l.text).join(" ")).then(() => say("Copied the transcript"))}>Copy the transcript</button>
+        {t.lines.map((l, i) => <div key={i} className="flex gap-2 px-2 py-[2px]"><span className="mono w-16 shrink-0 text-faint">{l.from.slice(3, 8)}</span><span className="text-ink">{l.text}</span></div>)}</> : <p className="px-2 text-mute">Whisper heard no speech.</p>}</>; })()}
     {!!out.die && <><H>Detect It Easy</H>{parseDie(out.die).map((d, i) => <div key={i} className="px-2"><span className="text-mute">{d.type}: </span><span className="text-bone">{d.name} {d.version}</span></div>)}</>}
 
     <H>Sandbox</H>

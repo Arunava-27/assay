@@ -15,7 +15,7 @@ npm start
 
 Open http://127.0.0.1:4173. Files are read in the browser and never uploaded. Assay is for desktop computers: phones, tablets and windows narrower than 1,024 pixels get a message instead.
 
-If Docker is installed, `npm start` also starts it when needed and keeps the analysis tools (radare2, capa, FLOSS, Detect It Easy) running in a container on 127.0.0.1, and Assay connects to them by itself: the header says when they are ready. `ASSAY_GHIDRA=1 npm start` adds Ghidra. `npm run companion:stop` stops the container. Without Docker everything else works, and the header says the tools are offline.
+If Docker is installed, `npm start` also starts it when needed and keeps the analysis tools (radare2, capa, FLOSS, Detect It Easy, and Whisper for speech to text) running in a container on 127.0.0.1, and Assay connects to them by itself: the header says when they are ready. `ASSAY_GHIDRA=1 npm start` adds Ghidra. `npm run companion:stop` stops the container. Without Docker everything else works, and the header says the tools are offline.
 
 ## Finding your way
 
@@ -66,6 +66,8 @@ The app opens on a made-up firmware image with nine layers buried in it.
 - A subtitle track opens as its text, and any track can be extracted as its samples, from Structure.
 - A free box that holds anything but zeros is reported: players skip free space, which is why data gets hidden there.
 - The inspector plays the video with the browser's own decoder. **Save this frame as a layer** turns the frame on screen into a PNG layer, open to the lowest-bit check and every other picture tool. The spectrogram shows a video's audio track as well as WAV files.
+- Boxes that no standard defines (such as a recorder's own) and bytes inside the media data that no track uses are reported.
+- **Whisper** in the Lab transcribes the speech in a video or sound file, with timestamps, using whisper.cpp in the tools container.
 - `scripts/make_video.sh` rebuilds the test video with ffmpeg in Docker.
 
 ## Malware analysis (static)

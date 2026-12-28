@@ -32,6 +32,7 @@ const TOOLS = {
   capa: { label: "capa", look: ["capa"], args: (f) => ["-j", "-q", f], install: "https://github.com/mandiant/capa/releases" },
   floss: { label: "FLOSS", look: ["floss"], args: (f) => ["-j", "-q", f], install: "https://github.com/mandiant/flare-floss/releases" },
   die: { label: "Detect It Easy", look: ["diec"], args: (f) => ["-j", f], install: "https://github.com/horsicq/DIE-engine/releases" },
+  transcribe: { label: "Whisper", look: ["assay-transcribe"], args: (f) => [f], install: "https://github.com/ggml-org/whisper.cpp" },
   ghidra: { label: "Ghidra", look: [], args: (f, out, dir) => [dir, "assay", "-import", f, "-scriptPath", join(HERE, "ghidra"), "-postScript", "ExportFunctions.java", out, "-deleteProject"], output: true, install: "https://ghidra-sre.org" },
 };
 

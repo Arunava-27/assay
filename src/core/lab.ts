@@ -71,3 +71,9 @@ export function parseCape(r: unknown) {
   const info = (o.info ?? {}) as Obj, file = ((o.target as Obj)?.file ?? {}) as Obj;
   return { started: info.started ? String(info.started) : undefined, machine: ((info.machine as Obj)?.name as string) ?? undefined, sample: { name: String(file.name ?? ""), sha256: String(file.sha256 ?? "") }, tree, events, signatures };
 }
+
+/** whisper.cpp's JSON: the language it heard, and each stretch of speech with its time. */
+export function parseTranscript(out: unknown) {
+  const o = (out ?? {}) as Obj, lines = ((o.transcription ?? []) as Obj[]).map((t) => ({ from: String((t.timestamps as Obj)?.from ?? "").replace(",", "."), to: String((t.timestamps as Obj)?.to ?? "").replace(",", "."), text: String(t.text ?? "").trim() })).filter((l) => l.text);
+  return { language: String((o.result as Obj)?.language ?? ""), lines };
+}

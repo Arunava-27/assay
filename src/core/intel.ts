@@ -10,7 +10,9 @@ const RX: [Indicator["kind"], RegExp][] = [
   ["Email", /\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}\b/g],
   ["IP address", /(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])/g],
   ["Registry key", /\b(?:(?:HKEY_(?:LOCAL_MACHINE|CURRENT_USER|CLASSES_ROOT|USERS|CURRENT_CONFIG)|HKLM|HKCU|HKCR)\\|(?:SOFTWARE|Software|SYSTEM|System)\\(?:Microsoft|CurrentControlSet|Classes|Policies|Wow6432Node)\\)[^\x00-\x1f"]{2,250}/g],
-  ["Path", /\b[A-Za-z]:\\(?:[^\x00-\x1f\\/:*?"<>|]{1,120}\\)*[^\x00-\x1f\\/:*?"<>|\s]{1,120}|%(?:APPDATA|TEMP|TMP|USERPROFILE|PROGRAMDATA|SYSTEMROOT|WINDIR|LOCALAPPDATA)%\\[^\x00-\x1f"]{1,200}|\/(?:etc|tmp|var|usr|home|dev\/shm|root)\/[^\s\x00-\x1f"']{1,200}/g],
+  // Readable ASCII only, two or more parts or a file extension, and no space in the last part (folders may have them; prose
+  // follows a file name after one). Compressed data is full of byte pairs that spell "X:\".
+  ["Path", /\b[A-Za-z]:\\(?:[\w .$~()-]{1,120}\\)+[\w.$~()-]+|\b[A-Za-z]:\\[\w.$~()-]{1,120}\.[A-Za-z0-9]{1,6}\b|%(?:APPDATA|TEMP|TMP|USERPROFILE|PROGRAMDATA|SYSTEMROOT|WINDIR|LOCALAPPDATA)%\\[\x20-\x7e]{1,200}|\/(?:etc|tmp|var|usr|home|dev\/shm|root)\/[\x21-\x7e]{1,200}/g],
   ["User agent", /Mozilla\/\d\.\d \([^)\x00]{3,200}\)[^\x00\r\n"]{0,200}/g],
   ["Domain", new RegExp(`\\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+(?:${TLD})\\b`, "gi")],
 ];
@@ -23,7 +25,8 @@ export function indicators(b: Uint8Array, limit = 2000): Indicator[] {
     for (const [kind, rx] of RX) for (const m of text.matchAll(rx)) {
       const v = kind === "URL" || kind === "Email" || kind === "Domain" ? m[0].replace(/[.,;:)\]]+$/, "") : m[0], i = m.index!;
       if (kind === "IP address" && (v.split(".").some((x) => Number(x) > 255) || /v(?:ersion)?\s*$/i.test(text.slice(Math.max(0, i - 10), i)))) continue;
-      if (kind === "Domain" && /^\d+(\.\d+)+$/.test(v)) continue;
+      // A real host name has labels of two or more characters, in one case: "z.cC" and "R.nL" are bytes, not hosts.
+      if (kind === "Domain" && (/^\d+(\.\d+)+$/.test(v) || v.split(".").some((l) => l.length < 2) || (/[a-z]/.test(v) && /[A-Z]/.test(v)))) continue;
       add(kind, v, at(i), wide);
       if (kind === "URL") { const host = v.match(/^\w+:\/\/([^/:?#]+)/)?.[1]; if (host && !/^[\d.]+$/.test(host)) add("Domain", host, at(i + v.indexOf(host)), wide); }
       if (kind === "Email") add("Domain", v.slice(v.indexOf("@") + 1), at(i + v.indexOf("@") + 1), wide);

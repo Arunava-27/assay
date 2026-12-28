@@ -201,6 +201,8 @@ const BRAND: Record<string, string> = { "qt  ": "QuickTime movie", "M4A ": "MPEG
 const CONTAINERS = new Set(["moov", "trak", "mdia", "minf", "stbl", "dinf", "edts", "udta", "mvex", "moof", "traf", "sinf", "schi", "meta", "ilst"]);
 const KIND: Record<string, string> = { vide: "video", soun: "audio", text: "subtitles", sbtl: "subtitles", subt: "subtitles", hint: "hint", meta: "metadata" };
 const BOX_NOTE: Record<string, string> = { ftyp: "file type", moov: "movie header", mdat: "media data", free: "free space", skip: "free space", mvhd: "movie times", tkhd: "track header", mdhd: "media times", hdlr: "handler", stsd: "sample formats", stsz: "sample sizes", stco: "chunk offsets", co64: "chunk offsets", stsc: "samples per chunk", stts: "sample times", udta: "user data", ilst: "metadata list" };
+/** Boxes the MP4 and QuickTime standards define at the top level and directly inside moov. Anything else there is somebody's own. */
+const STANDARD = new Set(["ftyp", "moov", "mdat", "free", "skip", "wide", "uuid", "pdin", "moof", "mfra", "meta", "sidx", "styp", "ssix", "prft", "emsg", "udta", "pnot", "mvhd", "trak", "mvex", "iods", "ipmc", "ctab", "clip", "cmov", "rmra", "prfl"]);
 const META: Record<string, string> = { "\xa9nam": "Title", "\xa9cmt": "Comment", "\xa9too": "Encoder", "\xa9ART": "Artist", "\xa9day": "Date", desc: "Description", "\xa9des": "Description", "\xa9alb": "Album" };
 /** MP4 and QuickTime: a tree of boxes. Tracks are found by their headers and sample tables, so each can be extracted; a subtitle
  *  track as its text. Free boxes that hold anything but zeros are marked, because players skip them. */
@@ -208,6 +210,7 @@ export function mp4(b: Uint8Array, o: number): Part {
   const r = reader(b, false), first = r.u32(o), brand = r.s(o + 8, 4), fields: Field[] = [], meta: Field[] = [];
   if (first < 16 || first > 512) throw new RangeError("bad ftyp");
   let cut = false, duration = "", tracks = 0;
+  const used: [number, number][] = [];
   const walk = (from: number, to: number, depth: number): [Part[], number] => {
     const out: Part[] = [];
     let p = from;
@@ -224,6 +227,7 @@ export function mp4(b: Uint8Array, o: number): Part {
       if ((type === "free" || type === "skip") && b.subarray(p + head, p + len).some((x) => x)) Object.assign(box, { note: "holds data", extract: { op: "cut", start: p + head, end: p + len } });
       if (depth && META[type]) { const d = kids?.find((k) => k.name === "data") ?? (b[p + 8 + 4] !== undefined && r.s(p + 12, 4) === "data" ? part("data", p + 8, p + len) : undefined); if (d) meta.push({ name: META[type], value: new TextDecoder().decode(b.subarray(d.start + 16, d.end)).replace(/\0+$/, "").slice(0, 300), at: d.start + 16, size: d.end - d.start - 16 }); }
       if (type === "trak") track(box);
+      if (depth <= 1 && !STANDARD.has(type) && (depth === 0 || r.s(from - 4, 4) === "moov")) box.note = "not in any standard";
       out.push(box);
       p += len;
       if (out.length > 4000) break;
@@ -252,10 +256,20 @@ export function mp4(b: Uint8Array, o: number): Part {
       }
     }
     const text = kind === "subtitles" && codec === "tx3g", spans = text ? ranges.filter(([s0, e0]) => e0 - s0 >= 2).map(([s0]) => [s0 + 2, s0 + 2 + r.u16(s0)] as [number, number]).filter(([s0, e0]) => e0 > s0) : ranges;
+    used.push(...ranges);
     Object.assign(t, { name: `Track ${n} (${kind})`, note: `trak box, ${ranges.length} samples`, ...(spans.length ? { extract: { op: "samples", ranges: spans, sep: text ? [10] : undefined, start: spans[0][0], end: spans.at(-1)![1] }, leaf: !text } : {}) });
     fields.push({ name: `Track ${n}`, value: bits.join(", "), at: t.start, size: t.end - t.start });
   };
   const [kids, p] = walk(o, b.length, 0);
+  // Bytes in mdat that no sample table points to are never played. Checked only when the tables account for most of it,
+  // since fragmented files keep their tables elsewhere.
+  for (const m of kids.filter((k) => k.name === "mdat")) {
+    const head = r.u32(m.start) === 1 ? 16 : 8, inside = used.filter(([s0, e0]) => s0 >= m.start && e0 <= m.end).sort((x, y) => x[0] - y[0]), gaps: Part[] = [];
+    if (inside.reduce((t, [s0, e0]) => t + e0 - s0, 0) < (m.end - m.start) * 0.5) continue;
+    let at = m.start + head;
+    for (const [s0, e0] of [...inside, [m.end, m.end] as [number, number]]) { if (s0 - at >= 4 && gaps.length < 50) gaps.push(part("Unused bytes", at, s0, { note: "no track uses these", extract: { op: "cut", start: at, end: s0 } })); at = Math.max(at, e0); }
+    if (gaps.length) m.children = gaps;
+  }
   if (kids[0]?.name !== "ftyp") throw new RangeError("no ftyp");
   const check: Check | undefined = cut ? { ok: false, text: "It is cut short: the last box runs past the end of the bytes." } : p === b.length ? { ok: true, text: "The box sizes add up to the end of the file." } : undefined;
   return part(BRAND[brand] ?? "MP4 video", o, p, { check, children: kids, fields: [{ name: "Brand", value: brand.trim(), at: o + 8, size: 4 }, ...(duration ? [{ name: "Duration", value: duration }] : []), ...fields, ...meta] });

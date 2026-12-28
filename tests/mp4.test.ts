@@ -35,3 +35,20 @@ describe("MP4 from a real encoder", () => {
     expect(fields(c.parts[0])).toMatchObject({ Brand: "isom", Duration: "12.5 s" }); expect(c.parts[0].check?.ok).toBe(true);
   });
 });
+
+describe("hiding places a player never reads", () => {
+  const top = (x: Uint8Array) => { const out: [string, number, number][] = []; for (let p = 0; p + 8 <= x.length;) { const n = new DataView(x.buffer, x.byteOffset).getUint32(p); out.push([String.fromCharCode(...x.subarray(p + 4, p + 8)), p, n]); if (n < 8) break; p += n; } return out; };
+  test("a box from no standard is reported, with its numbers", () => {
+    const box = new Uint8Array(24), v = new DataView(box.buffer); v.setUint32(0, 24); box.set([0x62, 0x65, 0x61, 0x6d], 4); [1, 1, 0, 6].forEach((n, i) => v.setUint32(8 + i * 4, n, true));
+    const x = new Uint8Array(b.length + 24); x.set(b); x.set(box, b.length);
+    const f = analyse(x).findings.find((y) => y.title === "A box from no standard: “beam”")!;
+    expect(f.detail).toMatch(/^24 B at 0x[0-9A-F]+\. As little-endian numbers: 1, 1, 0, 6\.$/);
+  });
+  test("bytes inside the media data that no track uses are found, and open", () => {
+    const [, at, n] = top(b).find(([t]) => t === "mdat")!, hidden = new TextEncoder().encode("flag{between_the_samples}"), x = new Uint8Array(b.length + hidden.length);
+    x.set(b.subarray(0, at + n)); x.set(hidden, at + n); x.set(b.subarray(at + n), at + n + hidden.length); new DataView(x.buffer).setUint32(at, n + hidden.length);
+    const f = analyse(x).findings.find((y) => y.title === "Bytes no track uses")!;
+    expect(f.detail).toContain("flag{between_the_samples}"); expect(new TextDecoder().decode(x.subarray(f.start, f.end))).toBe("flag{between_the_samples}");
+  });
+  test("an ordinary video has neither", () => expect(a.findings.filter((y) => /^(A box from no standard|Bytes no track uses)/.test(y.title))).toEqual([]));
+});

@@ -69,6 +69,13 @@ function discover(b: Uint8Array, regions: Region[], parts: Part[], whole: boolea
   // Free space that is not empty: players skip it, which is why data gets hidden there.
   const free = (ps: Part[] | undefined) => { for (const p of ps ?? []) { if ((p.name === "free" || p.name === "skip") && p.note === "holds data" && p.extract) { const t = new TextDecoder("latin1").decode(b.subarray(p.extract.start, Math.min(p.extract.end, p.extract.start + 120))).replace(/[^\x20-\x7e]/g, "·"); add({ title: "Data in a free box", detail: `${size(p.extract.end - p.extract.start)} at ${hex(p.extract.start)}: “${t}”`, start: p.extract.start, end: p.extract.end, action: { do: "open" }, label: "Open", confidence: "high", method: "Parser", evidence: "A free box is padding that players skip, so it should hold nothing; this one holds bytes that are not zero.", part: p.id }); } free(p.children); } };
   free(parts);
+  const odd = (ps: Part[] | undefined) => { for (const p of ps ?? []) {
+    const preview = (s0: number, e0: number) => new TextDecoder("latin1").decode(b.subarray(s0, Math.min(e0, s0 + 120))).replace(/[^\x20-\x7e]/g, "·");
+    if (p.note === "not in any standard") { const n = Math.min(8, (p.end - p.start - 8) >> 2), v = new DataView(b.buffer, b.byteOffset); add({ title: `A box from no standard: “${p.name}”`, detail: `${size(p.end - p.start)} at ${hex(p.start)}. As little-endian numbers: ${Array.from({ length: n }, (_, i) => v.getUint32(p.start + 8 + i * 4, true)).join(", ")}.`, start: p.start, end: p.end, action: { do: "none" }, confidence: "medium", method: "Parser", evidence: "Neither the MP4 nor the QuickTime standard defines this box here. Recorders and editors sometimes add their own; so do people hiding data.", part: p.id }); }
+    if (p.name === "Unused bytes" && p.extract) add({ title: "Bytes no track uses", detail: `${size(p.end - p.start)} at ${hex(p.start)}, inside the media data: “${preview(p.start, p.end)}”`, start: p.start, end: p.end, action: { do: "open" }, label: "Open", confidence: "high", method: "Parser", evidence: "Every track's sample table was read; these bytes sit inside the media data, but no table points at them, so no player reads them.", part: p.id });
+    odd(p.children);
+  } };
+  odd(parts);
   for (const f of findFlags(b)) add({ title: `Flag: ${f.text.slice(0, 80)}`, detail: `At ${hex(f.at)}.`, start: f.at, end: f.at + f.text.length, action: { do: "none" }, confidence: "medium", method: "Flag pattern", evidence: "It has the shape CTF flags take: a name with flag or CTF in it, then text in braces." });
   const pic = whole && /^(PNG|BMP) image$/.test(parts[0].name) ? parts[0] : undefined;
   if (pic) hidden(b, pic, add);

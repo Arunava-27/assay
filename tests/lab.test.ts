@@ -3,7 +3,7 @@ import { createServer, request, type IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { start } from "../companion/assay-companion.mjs";
-import { parseCape, parseCapa, parseDie, parseFloss, parseFunctions, runTool, sandboxReport, status, submitSandbox } from "../src/core/lab";
+import { parseCape, parseCapa, parseDie, parseFloss, parseFunctions, parseTranscript, runTool, sandboxReport, status, submitSandbox } from "../src/core/lab";
 
 const corpus = (n: string) => new Uint8Array(readFileSync(new URL(`./corpus/${n}`, import.meta.url)));
 const stub = (name: string) => JSON.stringify(["node", new URL("./stubs/tool.mjs", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"), name]);
@@ -40,7 +40,7 @@ describe("the companion only answers Assay", () => {
   test("the CORS answer names Assay, never everyone", async () => { const r = await call("/status", { method: "OPTIONS" }); expect(r.headers.get("access-control-allow-origin")).toBe(ORIGIN); });
   test("it reports its tools and its sandbox", async () => {
     const s = await status({ url: url(), token: "t0ken" });
-    expect(s.tools.filter((t) => t.available).map((t) => t.name).sort()).toEqual(["capa", "die", "floss", "ghidra", "radare2", "rizin"]);
+    expect(s.tools.filter((t) => t.available).map((t) => t.name).sort()).toEqual(["capa", "die", "floss", "ghidra", "radare2", "rizin"]); // no stand-in for Whisper here
     expect(s.sandbox).toEqual({ configured: true, host: new URL(capeUrl).host });
   });
 });
@@ -89,4 +89,9 @@ describe("reading a behaviour report", () => {
     ["DNS", "update.kestrel-relay.example → 10.13.37.7"], ["HTTP", "GET update.kestrel-relay.example/payload.bin"], ["Connection", "192.168.56.10:49712 → 10.13.37.7:80"]]));
   test("signatures keep the sandbox's own ATT&CK tags", () => expect(r.signatures).toEqual([{ name: "persistence_autorun", description: "Installs itself for autorun at Windows startup", severity: 3, ttps: ["T1547.001"] }, { name: "network_http", description: "Makes HTTP requests", severity: 2, ttps: [] }]));
   test("the report names the sample it ran, so it can be matched to the file", () => expect(r.sample).toMatchObject({ name: "suspicious.exe" }));
+});
+
+describe("reading a transcript", () => {
+  test("whisper.cpp's JSON: the language, and each line with its time", () => expect(parseTranscript({ result: { language: "en" }, transcription: [{ timestamps: { from: "00:00:00,000", to: "00:00:02,500" }, text: " The relay is up." }, { timestamps: { from: "00:00:02,500", to: "00:00:03,000" }, text: " " }] }))
+    .toEqual({ language: "en", lines: [{ from: "00:00:00.000", to: "00:00:02.500", text: "The relay is up." }] }));
 });

@@ -22,11 +22,12 @@ async function tools() {
   writeFileSync(".assay/companion.json", JSON.stringify({ token, image }));
   say(`Preparing the tools image${ghidra ? " with Ghidra" : ""} (the first time takes a few minutes)...`);
   if (docker(["build", "--target", ghidra ? "ghidra" : "tools", "-t", image, "companion"], false).status !== 0) return say("The tools image could not be built. The analysis tools are offline.");
-  const running = docker(["inspect", "-f", "{{.State.Running}} {{.Config.Image}} {{range .Config.Env}}{{println .}}{{end}}", NAME]).stdout ?? "";
-  if (!(running.startsWith(`true ${image}`) && running.includes(`ASSAY_TOKEN=${token}`))) {
+  // Restart the container when the image was rebuilt (a new image ID, such as after an update), or the token changed.
+  const running = docker(["inspect", "-f", "{{.State.Running}} {{.Image}} {{range .Config.Env}}{{println .}}{{end}}", NAME]).stdout ?? "", id = (docker(["image", "inspect", "-f", "{{.Id}}", image]).stdout ?? "").trim();
+  if (!(running.startsWith(`true ${id}`) && running.includes(`ASSAY_TOKEN=${token}`))) {
     docker(["rm", "-f", NAME]);
     // --restart keeps the tools ready across reboots until npm run companion:stop. Published to 127.0.0.1 only.
-    const r = docker(["run", "-d", "--name", NAME, "--restart", "unless-stopped", "-p", "127.0.0.1:7373:7373", "-e", `ASSAY_TOKEN=${token}`, image]);
+    const r = docker(["run", "-d", "--name", NAME, "--restart", "unless-stopped", "-p", "127.0.0.1:7373:7373", "-e", `ASSAY_TOKEN=${token}`, "-e", "ASSAY_TIMEOUT=900", image]);
     if (r.status !== 0) return say(`The tools container did not start: ${r.stderr.trim()}`);
   }
   for (let i = 0; i < 40; i++) { try { if ((await fetch("http://127.0.0.1:7373/status", { headers: { authorization: `Bearer ${token}` } })).ok) break; } catch { /* starting */ } await sleep(500); }
