@@ -43,6 +43,24 @@ function Inside({ nodes, path, depth }: { nodes: Nested[]; path: Nested[]; depth
     <Inside nodes={n.children} path={[...path, n]} depth={depth + 1} />
   </div>)}</>;
 }
+/** What points outside the file, and for programs what they import, export, carry and run before main. */
+function Intel({ q }: { q: string }) {
+  const spec = useCurrent()!, a = spec.analysis!, prog = a.parts.find((p) => p.program)?.program, hit = (t: string) => !q || t.toLowerCase().includes(q);
+  const ind = (a.intel?.indicators ?? []).filter((x) => hit(`${x.kind} ${x.value}`)), H = ({ children }: { children: ReactNode }) => <h3 className="px-2 pb-1 pt-3 font-medium text-mute">{children}</h3>;
+  return <>
+    <H>Indicators</H>
+    {ind.slice(0, 600).map((x) => <button key={x.kind + x.at} onClick={() => select(x.at, x.at + x.value.length * (x.wide ? 2 : 1), x.kind, true)} className="row flex w-full items-baseline gap-2 rounded-[4px] px-2 py-1 text-left" title={`At ${hex(x.at)}${x.wide ? ", in UTF-16" : ""}`}><span className="w-20 shrink-0 text-[11.5px] text-mute">{x.kind}</span><span className="mono min-w-0 break-all text-bone">{x.value}</span></button>)}
+    {!ind.length && <Empty>{q ? `Nothing matches “${q}”.` : "No URLs, addresses, keys or paths were found."}</Empty>}
+    {prog && <>
+      <H>Imports</H>
+      {prog.imports.filter((x) => hit(x.lib + x.names.join(" "))).map((x) => <div key={x.lib} className="px-2 pb-1.5"><div className="font-medium text-bone">{x.lib}</div><div className="mono flex flex-wrap gap-x-2 text-ink">{x.names.filter((n) => hit(x.lib + n)).map((n, i) => <span key={i}>{n}</span>)}</div></div>)}
+      {!prog.imports.length && <Empty>No imports: a program that loads everything itself, or a packed one.</Empty>}
+      {!!prog.exports.length && <><H>Exports</H><div className="mono flex flex-wrap gap-x-2 px-2 text-ink">{prog.exports.filter(hit).map((n, i) => <span key={i}>{n}</span>)}</div></>}
+      {!!prog.resources.length && <><H>Resources</H>{prog.resources.map((x, i) => <button key={i} onClick={() => select(x.offset, x.offset + x.size, `${x.type} ${x.name}`, true)} className="row flex w-full gap-2 rounded-[4px] px-2 py-1 text-left"><span className="text-bone">{x.type} {x.name}</span><span className="mono ml-auto text-mute">{hex(x.offset)}</span><span className="w-14 text-right text-[11.5px] text-mute">{size(x.size)}</span></button>)}</>}
+      {!!prog.tls.length && <><H>TLS callbacks</H><p className="px-2 text-[12px] text-mute">These run before the entry point, which some programs use to act before a debugger stops them.</p><div className="mono px-2 text-bone">{prog.tls.map((v) => hex(v)).join(", ")}</div></>}
+    </>}
+  </>;
+}
 const match = (p: Part, q: string): boolean => !q || `${p.name} ${p.note ?? ""}`.toLowerCase().includes(q) || !!p.children?.some((c) => match(c, q));
 const Empty = ({ children }: { children: ReactNode }) => <p className="px-2 py-3 text-mute">{children}</p>;
 
@@ -53,7 +71,7 @@ export function Left() {
   return (
     <div className="flex h-full flex-col">
       <div className="max-h-[34%] shrink-0 overflow-y-auto border-b border-line p-1.5"><Tree depth={0} /></div>
-      <Tabs<Side> label="Explore" value={side} onChange={(v) => useStore.setState({ side: v })} items={[["findings", <>Findings{a && <span className="text-mute">{a.findings.length}</span>}</>], ["structure", "Structure"], ["marks", <>Marks{marks.length > 0 && <span className="text-mute">{marks.length}</span>}</>]]} />
+      <Tabs<Side> label="Explore" value={side} onChange={(v) => useStore.setState({ side: v })} items={[["findings", <>Findings{a && <span className="text-mute">{a.findings.length}</span>}</>], ["structure", "Structure"], ["intel", <>Intel{!!a?.intel?.indicators.length && <span className="text-mute">{a.intel.indicators.length}</span>}</>], ["marks", <>Marks{marks.length > 0 && <span className="text-mute">{marks.length}</span>}</>]]} />
       <div className="shrink-0 p-2 pb-1"><input className="field" value={raw} onChange={(e) => setRaw(e.target.value)} placeholder={`Filter ${side}`} aria-label={`Filter ${side}`} /></div>
       <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
         {spec?.status === "reading" && [70, 52, 64, 45].map((w, i) => <div key={i} className="m-2 h-3 animate-pulse rounded-[2px] bg-lift" style={{ width: `${w}%`, animationDelay: `${i * 90}ms` }} />)}
@@ -72,6 +90,7 @@ export function Left() {
           {parts.length > 0 && regions.length > 0 && <h3 className="px-2 pb-1 pt-4 font-medium text-mute">Material</h3>}
           {regions.slice(0, 400).map((r) => <button key={r.start} {...over(r)} onClick={() => select(r.start, r.end, KIND_NAME[r.kind], true)} data-on={sel?.start === r.start && sel.end === r.end} className="row flex h-7 w-full items-center gap-2 rounded-[4px] px-2 text-left"><Swatch c={KIND_COLOR[r.kind]} /><span className="truncate">{KIND_NAME[r.kind]}</span><span className="mono ml-auto text-mute">{hex(r.start)}</span><span className="w-14 text-right text-[11.5px] text-mute">{size(r.end - r.start)}</span></button>)}
           {!parts.length && !regions.length && <Empty>Nothing matches “{raw}”.</Empty>}</>}
+        {a && side === "intel" && <Intel q={q} />}
         {side === "marks" && <>{mk.map((m) => (
           <div key={m.id} className="row group flex h-9 items-center rounded-[4px] pr-1" {...over(m)}><button aria-label={`Go to ${m.name}`} onClick={() => select(m.start, m.end, m.name, true)} className="mono h-full pl-2 pr-1 text-mute hover:text-bone">{hex(m.start)}</button><input aria-label="Mark name" value={m.name} onChange={(e) => editMarks(marks.map((x) => (x.id === m.id ? { ...x, name: e.target.value } : x)))} className="h-7 min-w-0 flex-1 rounded-[3px] bg-transparent px-1.5 text-bone focus:bg-base" /><button aria-label={`Delete mark ${m.name}`} onClick={() => editMarks(marks.filter((x) => x.id !== m.id))} className="grid size-6 place-items-center text-mute opacity-0 hover:text-bone focus-visible:opacity-100 group-hover:opacity-100"><Icon n="close" s={11} /></button></div>))}
           {!mk.length && <Empty>{q ? `Nothing matches “${raw}”.` : <>Select some bytes and press <kbd>M</kbd> to keep your place. Marks are remembered for this file.</>}</Empty>}</>}

@@ -2,6 +2,7 @@ import { guessXor, keyText } from "./decode";
 import { ZIP_KINDS } from "./formats/archive";
 import { findFlags } from "./ctf";
 import { decodeImage, lowBits, type Picture } from "./image";
+import { capabilities, indicators, packed } from "./intel";
 import { carve, falseStarts } from "./parse";
 import { article } from "./signatures";
 import { repeatedBlocks } from "./repeats";
@@ -12,7 +13,7 @@ import { BLOCK, KINDS, type Analysis, type Channels, type Confidence, type Findi
 export const KIND_NAME: Record<(typeof KINDS)[number], string> = {
   padding: "Padding", text: "Text", encoded: "Base64 text", code: "Machine code", dense: "Compressed or encrypted", signal: "Image or audio", data: "Structured data",
 };
-export const STAGES = ["Material", "Formats", "Hidden layers"] as const;
+export const STAGES = ["Material", "Formats", "Hidden layers", "Intel"] as const;
 
 /** Runs each analysis module in turn. A module that fails is reported, and the others still run. */
 export function analyse(b: Uint8Array, onStage?: (name: (typeof STAGES)[number]) => void): Analysis {
@@ -35,7 +36,13 @@ export function analyse(b: Uint8Array, onStage?: (name: (typeof STAGES)[number])
   const parts = step("Formats", () => carve(b, boundary), () => []);
   const whole = parts.length === 1 && parts[0].start === 0 && parts[0].end >= b.length * 0.98;
   const findings = step("Hidden layers", () => discover(b, regions, parts, whole), () => []);
-  return { format: whole ? parts[0].name : describe(regions, parts, b.length), entropy: entropyOf(histogram(b)), blocks, kinds, regions, parts, findings, modules, millis: performance.now() - t0 };
+  const intel = step("Intel", () => {
+    const more: Finding[] = [], add = (f: Omit<Finding, "id">) => more.push({ ...f, id: `i${more.length}` });
+    for (const p of parts) if (p.program) { capabilities(b, p.program, add, p); packed(b, p.program, add, p); }
+    return { indicators: indicators(b), more };
+  }, () => ({ indicators: [], more: [] as Finding[] }));
+  findings.push(...intel.more);
+  return { format: whole ? parts[0].name : describe(regions, parts, b.length), entropy: entropyOf(histogram(b)), blocks, kinds, regions, parts, findings, modules, intel: { indicators: intel.indicators }, millis: performance.now() - t0 };
 }
 
 const GZIP = "The header is valid. Its length is estimated from where the bytes stop looking compressed.";

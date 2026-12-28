@@ -1,5 +1,6 @@
-import { adler32, sha1 } from "../hash";
-import type { Check, Field, Mapping, Part } from "../types";
+import { adler32, md5, sha1 } from "../hash";
+import type { Check, Field, Mapping, Part, Program } from "../types";
+import * as units from "../units";
 import { stamp } from "../units";
 import { count, hex, part, reader, short } from "./read";
 
@@ -48,22 +49,83 @@ export function elf(b: Uint8Array, o: number): Part {
     { name: "Entry point", value: hex(w(o + 24)), at: o + 24, size: wide ? 8 : 4 }, { name: "Sections", value: String(num), at: h + 2, size: 2 }] });
 }
 
+const SUBSYSTEM: Record<number, string> = { 1: "Native", 2: "Windows GUI", 3: "Console", 9: "Windows CE", 10: "EFI application", 11: "EFI boot driver", 12: "EFI runtime driver", 14: "Xbox", 16: "Boot application" };
+const RESOURCE: Record<string, string> = { 1: "CURSOR", 2: "BITMAP", 3: "ICON", 4: "MENU", 5: "DIALOG", 6: "STRING", 9: "ACCELERATOR", 10: "RCDATA", 11: "MESSAGETABLE", 12: "GROUP_CURSOR", 14: "GROUP_ICON", 16: "VERSION", 24: "MANIFEST" };
+const ORDINARY = new Set(["CURSOR", "BITMAP", "ICON", "MENU", "DIALOG", "STRING", "ACCELERATOR", "MESSAGETABLE", "GROUP_CURSOR", "GROUP_ICON", "VERSION", "MANIFEST"]);
+/** Windows PE: headers, sections, and the data directories that say what the program imports, exports, carries and runs first. */
 export function pe(b: Uint8Array, o: number): Part {
   const r = reader(b, true), p = o + r.u32(o + 60);
   if (r.s(p, 4) !== "PE\0\0") throw new RangeError("no PE header");
-  const n = r.u16(p + 6), opt = r.u16(p + 20), m = r.u16(p + 4), kids = [part("DOS header and stub", o, p), part("PE headers", p, p + 24 + opt + n * 40)];
-  let end = p + 24 + opt + n * 40;
-  const magic = opt >= 2 ? r.u16(p + 24) : 0, base = magic === 0x20b ? r.u64(p + 48) : magic === 0x10b ? r.u32(p + 52) : 0, maps: Mapping[] = [];
+  const m = r.u16(p + 4), n = r.u16(p + 6), optSize = r.u16(p + 20), chars = r.u16(p + 22), opt = p + 24, magic = optSize >= 2 ? r.u16(opt) : 0, plus = magic === 0x20b;
+  const base = plus ? r.u64(opt + 24) : magic === 0x10b ? r.u32(opt + 28) : 0, entryRva = optSize >= 20 ? r.u32(opt + 16) : 0, subsystem = optSize >= 70 ? r.u16(opt + 68) : 0;
+  const dirAt = opt + (plus ? 112 : 96), ndirs = optSize >= (plus ? 112 : 96) ? Math.min(16, r.u32(opt + (plus ? 108 : 92))) : 0;
+  const dir = (i: number): [number, number] => (i < ndirs && dirAt + i * 8 + 8 <= opt + optSize ? [r.u32(dirAt + i * 8), r.u32(dirAt + i * 8 + 4)] : [0, 0]);
+  const head = opt + optSize + n * 40, kids = [part("DOS header and stub", o, p), part("PE headers", p, head)], maps: Mapping[] = [], sections: Program["sections"] = [];
+  let end = head, outside = 0;
   for (let i = 0; i < n; i++) {
-    const s = p + 24 + opt + i * 40, len = r.u32(s + 16), at = o + r.u32(s + 20);
+    const s = opt + optSize + i * 40, name = r.z(s, 8), vsize = r.u32(s + 8), va = r.u32(s + 12), len = r.u32(s + 16), at = o + r.u32(s + 20), flags = r.u32(s + 36);
+    sections.push({ name, offset: at, size: len, vsize, addr: base + va, write: !!(flags & 0x80000000), exec: !!(flags & 0x20000000) });
     if (!len) continue;
-    kids.push(part(r.z(s, 8), at, Math.min(b.length, at + len), { note: r.u32(s + 36) & 0x20000000 ? "executable" : undefined }));
-    if (at < b.length) maps.push({ name: r.z(s, 8), offset: at, addr: base + r.u32(s + 12), size: Math.min(len, b.length - at) });
+    if (at + len > b.length) outside++;
+    kids.push(part(name, at, Math.min(b.length, at + len), { note: flags & 0x20000000 ? "executable" : flags & 0x80000000 ? "writable" : undefined }));
     end = Math.max(end, at + len);
+    if (at < b.length) maps.push({ name, offset: at, addr: base + va, size: Math.min(len, b.length - at) });
   }
-  return part("Windows executable", o, Math.min(end, b.length), { maps, children: kids, fields: [
-    { name: "Machine", value: ({ 0x14c: "x86", 0x8664: "x86-64", 0xaa64: "ARM64" } as Record<number, string>)[m] ?? hex(m), at: p + 4, size: 2 },
-    { name: "Built", value: new Date(r.u32(p + 8) * 1000).toISOString().slice(0, 19).replace("T", " "), at: p + 8, size: 4 }] });
+  const off = (rva: number) => { const x = sections.find((y) => rva >= y.addr - base && rva < y.addr - base + Math.max(y.vsize, y.size)); return x ? (rva - (x.addr - base) < x.size ? x.offset + rva - (x.addr - base) : -1) : rva < head - o ? o + rva : -1; };
+  const name = (rva: number, max = 256) => { const at = off(rva); return at < 0 ? "" : r.z(at, max); }, word = (at: number) => (plus ? r.u64(at) : r.u32(at));
+  const program: Program = { imports: [], exports: [], resources: [], tls: [], sections };
+  // Each failure below loses one table, not the program.
+  try {
+    const [irva] = dir(1);
+    for (let d = off(irva); irva && d >= 0 && d + 20 <= b.length && program.imports.length < 256; d += 20) {
+      if (!r.u32(d) && !r.u32(d + 12) && !r.u32(d + 16)) break; // the all-zero descriptor that ends the table
+      const lookup = r.u32(d) || r.u32(d + 16), lib = name(r.u32(d + 12));
+      const names: string[] = [];
+      for (let t = off(lookup); t >= 0 && names.length < 4096; t += plus ? 8 : 4) {
+        const v = word(t);
+        if (!v) break;
+        names.push((plus ? v >= 2 ** 63 : v >= 2 ** 31) ? `#${v % 65536}` : name((v % 2 ** 31) + 2));
+      }
+      program.imports.push({ lib, names });
+    }
+  } catch { /* a damaged import table */ }
+  try {
+    const e = off(dir(0)[0]);
+    if (dir(0)[0] && e >= 0) for (let k = 0, c = Math.min(r.u32(e + 24), 65536), at = off(r.u32(e + 32)); k < c && at >= 0; k++) program.exports.push(name(r.u32(at + k * 4)));
+  } catch { /* a damaged export table */ }
+  try {
+    const root = off(dir(2)[0]);
+    const walk = (d: number, path: string[]) => {
+      for (let k = 0, c = Math.min(r.u16(d + 12) + r.u16(d + 14), 512); k < c && program.resources.length < 2000; k++) {
+        const e = d + 16 + k * 8, id = r.u32(e), to = r.u32(e + 4);
+        const label = id & 0x80000000 ? new TextDecoder("utf-16le").decode(b.subarray(root + (id & 0x7fffffff) + 2, root + (id & 0x7fffffff) + 2 + r.u16(root + (id & 0x7fffffff)) * 2)) : String(id);
+        if (to & 0x80000000) { if (path.length < 2) walk(root + (to & 0x7fffffff), [...path, label]); continue; }
+        const at = off(r.u32(root + to)), size = r.u32(root + to + 4);
+        if (at >= 0) program.resources.push({ type: RESOURCE[path[0]] ?? path[0] ?? label, name: path[1] ?? label, lang: Number(label) || 0, offset: at, size });
+      }
+    };
+    if (dir(2)[0] && root >= 0) walk(root, []);
+  } catch { /* a damaged resource tree */ }
+  try {
+    const t = off(dir(9)[0]);
+    if (dir(9)[0] && t >= 0) for (let c = off(word(t + (plus ? 24 : 12)) - base); c >= 0 && program.tls.length < 64; c += plus ? 8 : 4) { const v = word(c); if (!v) break; program.tls.push(v); }
+  } catch { /* a damaged TLS directory */ }
+  const home = sections.find((x) => entryRva >= x.addr - base && entryRva < x.addr - base + Math.max(x.vsize, x.size));
+  if (entryRva) program.entry = { addr: base + entryRva, offset: off(entryRva), section: home?.name ?? "headers" };
+  for (const x of program.resources) kids.push(part(`${x.type} ${x.name}`, x.offset, Math.min(b.length, x.offset + x.size), { note: "resource", extract: { op: "cut", start: x.offset, end: Math.min(b.length, x.offset + x.size) }, leaf: ORDINARY.has(x.type) }));
+  const [sigAt, sigLen] = dir(4);
+  if (sigLen) end = Math.max(end, o + sigAt + sigLen);
+  const listed = program.imports.flatMap((x) => x.names.map((f) => `${x.lib.toLowerCase().replace(/\.(dll|ocx|sys)$/, "")}.${f.startsWith("#") ? `ord${f.slice(1)}` : f.toLowerCase()}`));
+  kids.sort((x, y) => x.start - y.start);
+  const check: Check = outside ? short(end - o, b.length - o) : { ok: true, text: `All ${sections.length} sections lie inside the file.` };
+  return part("Windows executable", o, Math.min(end, b.length), { check, maps, program, children: kids, fields: [
+    { name: "Machine", value: ({ 0x14c: "x86", 0x8664: "x86-64", 0xaa64: "ARM64", 0x1c0: "ARM", 0x1c4: "ARM" } as Record<number, string>)[m] ?? hex(m), at: p + 4, size: 2 },
+    { name: "Kind", value: chars & 0x2000 ? "DLL" : "Program" }, { name: "Subsystem", value: SUBSYSTEM[subsystem] ?? String(subsystem) },
+    { name: "Built", value: stamp(r.u32(p + 8)), at: p + 8, size: 4 },
+    ...(program.entry ? [{ name: "Entry point", value: hex(program.entry.addr), at: opt + 16, size: 4 }, { name: "Entry section", value: program.entry.section }] : []),
+    { name: "Imports", value: `${listed.length} from ${program.imports.length} libraries` }, { name: "Exports", value: String(program.exports.length) }, { name: "TLS callbacks", value: String(program.tls.length) },
+    { name: "Signature", value: sigLen ? `Present at ${units.hex(o + sigAt)}, not verified` : "None" }, ...(listed.length ? [{ name: "Imphash", value: md5(new TextEncoder().encode(listed.join(","))) }] : []),
+  ] });
 }
 
 export function wasm(b: Uint8Array, o: number): Part {

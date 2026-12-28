@@ -47,6 +47,17 @@ The app opens on a made-up firmware image with nine layers buried in it.
 - A file whose name promises one format but whose bytes are another (a `.jpg` that is a PNG, an `.exe` that is a GIF) is reported, and so is a strong signature at the start of a file with no valid structure behind it. The name is compared with the content, never used to decide what it is.
 - Repeated 16-byte blocks among random-looking bytes are reported: the trace a block cipher leaves in ECB mode. **Show copies** selects them, and N steps through them.
 
+## Malware analysis (static)
+
+Assay never runs a file. Everything below is read from the bytes.
+
+- Windows programs: imports by library, exports, resources (opened if they hold a file), TLS callbacks, entry point and its section, Authenticode signature (found, not verified), and the imphash, which matches pefile's.
+- **Capabilities** from imports and strings, each with the evidence and an ATT&CK technique only where that evidence supports one: code injection (T1055), Run-key persistence (T1547.001), downloading (T1105), keylogging (T1056.001), service creation (T1543.003), debugger checks (T1622, low confidence). An import is the ability to call a function, not proof that the program does.
+- **Packed or obfuscated** when two or more signs agree: packer section names, writable and executable sections, empty sections that are large in memory, random-looking code, an entry point outside the first code section, few imports that load the rest at run time.
+- **Intel** (left panel): URLs, domains, IP addresses, emails, registry keys, paths and user agents, in ASCII and UTF-16, each linked to its offset.
+- **Code** (inspector): disassembly from the cursor by Capstone, at program addresses where the file has them; **Entry point** jumps there. x86, x86-64, ARM, Thumb and ARM64.
+- **Rules** (inspector): YARA rules, run by YARA itself in WebAssembly against the current layer. Matches link to their offsets.
+
 ## CTF tools
 
 - Flag-shaped strings (a name with flag or CTF in it, or HTB, THM, DUCTF, CSAW, SECCON, then text in braces) are found in every file and layer.
@@ -86,7 +97,7 @@ On Windows, point `CHROME` at Chrome first, for example in Git Bash: `export CHR
 - `src/ui`, `src/store.ts`: interface and state.
 - `src/core/formats`: one parser per format, registered in `src/core/parse.ts`. A parser must check every field it can, because many signatures are short.
 - `scripts/make_specimens.py`: rebuilds the samples (needs Go, numpy and Pillow).
-- `scripts/make_corpus.py`: rebuilds `tests/corpus`, one small file per format plus damaged, nested, appended and polyglot ones (needs Pillow). It writes the same bytes on every run.
+- `scripts/make_corpus.py`: rebuilds `tests/corpus`, including two synthetic Windows programs for the malware tests (their code only returns, and no import is called), one small file per format plus damaged, nested, appended and polyglot ones (needs Pillow). It writes the same bytes on every run.
 
 ## Limits
 
@@ -97,4 +108,5 @@ On Windows, point `CHROME` at Chrome first, for example in Git Bash: `export CHR
 - 7-Zip and RAR contents, and other compression than gzip, zlib and deflate, are listed but not opened.
 - Marks and settings are remembered. Open files are not, so reopen them after a reload. Marks are saved under the file's SHA-256, so marks made before version 2 do not carry over.
 - Confidence is a judgement from fixed rules, not a probability.
+- Capabilities come from Windows imports only; ELF and Mach-O imports are not read yet. Ordinal-only imports count as `ordN` in the imphash, without pefile's name lookup. YARA and Capstone load the first time they are used.
 - Picture decoding for the lowest-bit check covers 8-bit PNGs that are not interlaced and uncompressed 24- and 32-bit BMPs. Flags written in UTF-16 are not found.

@@ -264,6 +264,74 @@ def text_png():
     return save(picture(32, 32), "PNG", pnginfo=info)
 files["comment.png"] = text_png()
 
+# Malware-analysis specimens. Neither does anything: the code returns at once and no import is ever called. They carry the
+# structures static analysis looks for, at offsets the tests know.
+def build_pe(sections, entry, imports=(), exports=(), tls=None, rsrc=None, cert=b"", base=0x140000000):
+    """sections: [(name, rva, data, flags)] with data placed at 0x200-aligned file offsets. The .rdata section, if present,
+    is filled with the import, export and TLS tables and its own data is appended after them."""
+    ALIGN, hdr = 0x200, 0x400
+    def at(rva, layout):
+        for name, r, off, size in layout:
+            if r <= rva < r + max(size, 1): return off + rva - r
+        raise ValueError(hex(rva))
+    rd = next((x for x in sections if x[0] == ".rdata"), None)
+    dirs, rdata = {}, bytearray()
+    if rd:
+        r0 = rd[1]
+        def put(blob):
+            pos = len(rdata); rdata.extend(blob); rdata.extend(bytes(-len(rdata) % 8)); return r0 + pos
+        if imports:  # descriptors, then for each DLL its lookup and address tables, names and hint/name entries
+            desc_at = len(rdata); rdata.extend(bytes(20 * (len(imports) + 1)))
+            descs = []
+            for dll, names in imports:
+                hn = [put(struct.pack("<H", 0) + n.encode() + b"\0") for n in names]
+                ilt = put(b"".join(struct.pack("<Q", x) for x in hn) + bytes(8)); iat = put(b"".join(struct.pack("<Q", x) for x in hn) + bytes(8))
+                descs.append(struct.pack("<IIIII", ilt, 0, 0, put(dll.encode() + b"\0"), iat))
+            rdata[desc_at:desc_at + 20 * len(descs)] = b"".join(descs); dirs[1] = (r0 + desc_at, 20 * (len(imports) + 1))
+        if exports:
+            name = put(b"suspicious.exe\0"); names = [put(n.encode() + b"\0") for n in exports]
+            funcs = put(b"".join(struct.pack("<I", 0x1000 + 16 * i) for i in range(len(exports)))); nptr = put(b"".join(struct.pack("<I", x) for x in names)); ords = put(b"".join(struct.pack("<H", i) for i in range(len(exports))))
+            dirs[0] = (put(struct.pack("<IIHHIIIIIII", 0, 0, 0, 0, name, 1, len(exports), len(exports), funcs, nptr, ords)), 40)
+        if tls is not None:
+            cb = put(struct.pack("<QQ", base + tls, 0)); idx = put(bytes(8))
+            dirs[9] = (put(struct.pack("<QQQQII", 0, 0, base + idx, base + cb, 0, 0)), 40)
+        rdata.extend(rd[2]); sections = [x if x[0] != ".rdata" else (x[0], x[1], bytes(rdata), x[3]) for x in sections]
+    if rsrc is not None:  # root -> type 10 (RCDATA) -> id 101 -> language 1033 -> data
+        rr = next(x for x in sections if x[0] == ".rsrc")[1]
+        tree = struct.pack("<IIHHHH", 0, 0, 0, 0, 0, 1) + struct.pack("<II", 10, 0x80000018)
+        tree += struct.pack("<IIHHHH", 0, 0, 0, 0, 0, 1) + struct.pack("<II", 101, 0x80000030)
+        tree += struct.pack("<IIHHHH", 0, 0, 0, 0, 0, 1) + struct.pack("<II", 1033, 0x48)
+        tree += struct.pack("<IIII", rr + 0x60, len(rsrc), 0, 0) + bytes(8) + rsrc  # the data entry, eight bytes of padding, then the data
+        sections = [x if x[0] != ".rsrc" else (x[0], x[1], tree, x[3]) for x in sections]; dirs[2] = (rr, len(tree))
+    layout, off = [], hdr
+    for name, rva, data, flags in sections:
+        size = len(data) + (-len(data) % ALIGN); layout.append((name, rva, off if data else 0, size)); off += size
+    out = bytearray(off)
+    out[0:2] = b"MZ"; struct.pack_into("<I", out, 60, 0x80); out[0x80:0x84] = b"PE\0\0"
+    struct.pack_into("<HHIIIHH", out, 0x84, 0x8664, len(sections), 1_700_000_000, 0, 0, 240, 0x22)
+    o = 0x98; struct.pack_into("<HBBIIIII", out, o, 0x20B, 14, 0, 0x200, 0, 0, entry, 0x1000); struct.pack_into("<QII", out, o + 24, base, 0x1000, ALIGN)
+    struct.pack_into("<HHHHHHIIII", out, o + 40, 6, 0, 0, 0, 6, 0, 0, max(r for _, r, _, _ in layout) + 0x2000, hdr, 0); struct.pack_into("<HH", out, o + 68, 2, 0x8160)
+    struct.pack_into("<I", out, o + 108, 16)
+    if cert: dirs[4] = (len(out), len(cert))
+    for i, (r, n) in dirs.items(): struct.pack_into("<II", out, o + 112 + i * 8, r, n)
+    for i, ((name, rva, data, flags), (_, _, foff, size)) in enumerate(zip(sections, layout)):
+        h = o + 240 + i * 40; out[h:h + 8] = name.encode().ljust(8, b"\0")
+        vsize = 0x10000 if not data else len(data)
+        struct.pack_into("<IIIIIIHHI", out, h + 8, vsize, rva, size if data else 0, foff, 0, 0, 0, 0, flags)
+        if data: out[foff:foff + len(data)] = data
+    return bytes(out) + cert
+CODE = bytes.fromhex("554889e54883ec2031c04883c4205dc3") + b"\xc3" + b"\xcc" * 15  # push rbp; mov rbp, rsp; sub rsp, 32; xor eax, eax; add rsp, 32; pop rbp; ret / TLS: ret
+NOTES = (b"http://update.kestrel-relay.example/payload.bin\0Software\\Microsoft\\Windows\\CurrentVersion\\Run\0C:\\Users\\Public\\svchost.exe\0"
+         b"10.13.37.7\0ops@kestrel-relay.example\0Mozilla/5.0 (Windows NT 10.0; Win64; x64)\0" + "HKEY_CURRENT_USER\\Software\\Kestrel\0".encode("utf-16-le"))
+cert = struct.pack("<IHH", 64, 0x200, 2) + bytes(56)
+files["suspicious.exe"] = build_pe([(".text", 0x1000, CODE, 0x60000020), (".rdata", 0x2000, NOTES, 0x40000040), (".rsrc", 0x4000, b"", 0x40000040)], 0x1000,
+    imports=[("KERNEL32.dll", ["VirtualAllocEx", "WriteProcessMemory", "CreateRemoteThread", "IsDebuggerPresent", "LoadLibraryA", "GetProcAddress"]), ("ADVAPI32.dll", ["RegOpenKeyExA", "RegSetValueExA"]),
+             ("urlmon.dll", ["URLDownloadToFileA"]), ("USER32.dll", ["SetWindowsHookExA", "GetAsyncKeyState"])],
+    exports=["InstallHook", "RemoveHook"], tls=0x1010, rsrc=gzip.compress(b"dropped payload: kestrel relay config\n" * 20, mtime=0), cert=cert)
+noise = bytes((i * 2654435761 >> 13) & 255 for i in range(0x1800))
+files["packed.exe"] = build_pe([("UPX0", 0x1000, b"", 0xE0000080), ("UPX1", 0x11000, noise, 0xE0000040), (".rdata", 0x13000, b"", 0x40000040)], 0x11800,
+    imports=[("KERNEL32.DLL", ["LoadLibraryA", "GetProcAddress", "VirtualProtect", "ExitProcess"])])
+
 # Damaged, nested, appended and polyglot
 files["cut.gif"] = files["image.gif"][:len(files["image.gif"]) // 2]
 files["cut.pcap"] = files["capture.pcap"][:-40]

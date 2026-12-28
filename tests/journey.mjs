@@ -216,6 +216,22 @@ const tests = {
     await inspector(p).getByText("Kestrel Optics KO-7").waitFor(); await inspector(p).getByText("51.5000, -0.1275").waitFor();
     await open(p, /Bells/); await inspector(p).getByRole("img", { name: /^Spectrogram, 0 to 11,025 Hz/ }).waitFor();
   },
+  "a suspicious program: capabilities, intel, disassembly and YARA": async (p) => {
+    await give(p, "suspicious.exe", readFileSync(new URL("./corpus/suspicious.exe", import.meta.url))); await heading(p).filter({ hasText: "suspicious.exe" }).waitFor(); await ready(p);
+    await finding(p, "May inject code into other processes").waitFor(); await finding(p, "May inject code into other processes").getByText(/ATT&CK T1055/).waitFor();
+    const left = p.getByRole("complementary", { name: "Findings and structure" });
+    await left.getByRole("tab", { name: "Intel" }).click();
+    await left.getByRole("button", { name: /^URL http:\/\/update\.kestrel-relay\.example\/payload\.bin/ }).click();
+    await heading(p).filter({ hasText: "URL" }).waitFor();
+    await left.getByText("KERNEL32.dll").waitFor(); await left.getByText("VirtualAllocEx").waitFor();
+    await inspector(p).getByRole("tab", { name: "Code" }).click(); await inspector(p).getByRole("button", { name: "Go to the entry point" }).click();
+    await inspector(p).getByRole("button", { name: /^140001000 .*push rbp$/ }).waitFor(); await inspector(p).getByRole("button", { name: /^140001001 .*mov rbp, rsp$/ }).waitFor();
+    await inspector(p).getByRole("tab", { name: "Rules" }).click();
+    await inspector(p).getByLabel("YARA rules").fill('rule relay { strings: $u = "kestrel-relay" condition: #u == 2 }');
+    await inspector(p).getByRole("button", { name: "Run rules" }).click();
+    await inspector(p).getByText("1 rule matched").waitFor(); await inspector(p).getByRole("button", { name: /^\$u at 0x/ }).first().click();
+    await heading(p).filter({ hasText: "relay: $u" }).waitFor();
+  },
   "a file opened after another starts at its own row width": async (p) => {
     const buf = Buffer.alloc(1500); for (let i = 0; i < 1500; i++) buf[i] = (i * 7919) % 251;
     await give(p, "small.bin", buf); await heading(p).filter({ hasText: "small.bin" }).waitFor(); await ready(p);

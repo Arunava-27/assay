@@ -1,7 +1,10 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { hex, size } from "../core/analyse";
 import { applyOp, guessXor, strings, transform, type Op } from "../core/decode";
-import { toAddress } from "../core/address";
+import { toAddress, toOffset } from "../core/address";
+import { disassemble, type Arch, type Instruction } from "../core/disasm";
+import type { Analysis } from "../core/types";
+import { runYara, type YaraResult } from "../core/yara";
 import { explain } from "../core/derive";
 import { hashes, type Hashes } from "../core/hash";
 import { interpret } from "../core/interpret";
@@ -9,7 +12,7 @@ import { spectrogram, wavSamples } from "../core/spectrum";
 import { bruteXor, cribXor } from "../core/ctf";
 import { entropyOf, histogram } from "../core/stats";
 import { CLASS_COLOR } from "../palette";
-import { activate, addMark, decodeScope, saveRecipe, solveScope, cut, decode64, decompress, peel, save, scope, say, select, step, useCurrent, useStore, type Tab } from "../store";
+import { activate, addMark, reveal, decodeScope, saveRecipe, solveScope, cut, decode64, decompress, peel, save, scope, say, select, step, useCurrent, useStore, type Tab } from "../store";
 import { IconBtn, Tabs } from "./bits";
 
 const set = useStore.setState;
@@ -57,8 +60,8 @@ export function Right() {
         {!sel && <Provenance />}
         {sel && !sel.mask && <SelectionHashes key={`${spec.id}:${sel.start}:${sel.end}`} start={sel.start} end={sel.end} />}
       </div>
-      <div className="border-t border-line"><Tabs<Tab> label="Inspect" value={tab} onChange={(v) => set({ tab: v })} items={[["hex", "Bytes"], ["values", "Values"], ["strings", "Strings"], ["treat", "Treat"]]} /></div>
-      <div className="min-h-0 flex-1">{tab === "hex" ? <Hex key={spec.id} /> : tab === "values" ? <Values /> : tab === "strings" ? <Strings key={spec.id} /> : <TreatPanel />}</div>
+      <div className="border-t border-line"><Tabs<Tab> label="Inspect" value={tab} onChange={(v) => set({ tab: v })} items={[["hex", "Bytes"], ["values", "Values"], ["strings", "Strings"], ["treat", "Treat"], ["code", "Code"], ["rules", "Rules"]]} /></div>
+      <div className="min-h-0 flex-1">{tab === "hex" ? <Hex key={spec.id} /> : tab === "values" ? <Values /> : tab === "strings" ? <Strings key={spec.id} /> : tab === "code" ? <Code key={spec.id} /> : tab === "rules" ? <Rules key={spec.id} /> : <TreatPanel />}</div>
     </div>
   );
 }
@@ -208,6 +211,63 @@ function XorTools() {
     {!keys ? <button className="btn w-full" onClick={() => setKeys(bruteXor(spec.bytes.subarray(r.start, Math.min(r.end, r.start + 4096))))}>Try every single-byte key</button>
       : keys.map((k) => <button key={k.key} onClick={() => use([k.key])} className="row mono flex w-full gap-3 rounded-[3px] px-1.5 py-[3px] text-left"><span className="text-bone">{k.key.toString(16).padStart(2, "0")}</span><span className="truncate text-ink">{new TextDecoder("latin1").decode(k.preview).replace(/[^\x20-\x7e]/g, "·")}</span></button>)}
   </>;
+}
+
+const ARCHES: Arch[] = ["x86-64", "x86", "ARM64", "ARM", "Thumb"];
+/** The machine the bytes at an offset were built for, from the program that holds them. */
+function archAt(a: Analysis | undefined, at: number): Arch {
+  const p = a?.parts.find((x) => at >= x.start && at < x.end && x.fields?.some((f) => f.name === "Machine")), m = p?.fields?.find((f) => f.name === "Machine")?.value;
+  return m === "x86" ? "x86" : m === "ARM64" ? "ARM64" : m === "ARM" ? "ARM" : "x86-64";
+}
+/** Disassembly from the cursor, by Capstone, at program addresses where the file has them. */
+function Code() {
+  const spec = useCurrent()!, a = spec.analysis, cursor = useStore((s) => s.cursor), [pick, setPick] = useState<Arch | null>(null), arch = pick ?? archAt(a, cursor);
+  const [ins, setIns] = useState<Instruction[] | null>(null), [err, setErr] = useState(""), mapped = a ? toAddress(a, cursor) : null;
+  const entryField = a?.parts[0]?.fields?.find((f) => f.name === "Entry point")?.value, entry = a && entryField ? toOffset(a, Number(entryField))?.offset : undefined;
+  useEffect(() => { let live = true; setErr(""); disassemble(spec.bytes, cursor, { arch, addr: mapped?.addr ?? cursor, count: 64 }).then((x) => live && setIns(x), (e) => live && setErr(String(e))); return () => { live = false; }; }, [spec, cursor, arch, mapped?.addr]);
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 p-2 text-[12px]">
+        <span className="mono text-bone">{hex(cursor)}{mapped ? ` = ${hex(mapped.addr)} in ${mapped.section}` : ""}</span>
+        <select aria-label="Architecture" value={arch} onChange={(e) => setPick(e.target.value as Arch)} className="ml-auto h-6 rounded-[4px] border border-line bg-panel px-1 text-bone">{ARCHES.map((x) => <option key={x}>{x}</option>)}</select>
+        {entry !== undefined && <button className="btn !h-6 !px-2 text-[11.5px]" aria-label="Go to the entry point" onClick={() => { set({ cursor: entry }); reveal(entry, entry + 64); }}>Entry point</button>}
+      </div>
+      {err ? <p className="p-3 text-bad">{err}</p> : !ins ? <p className="p-3 text-mute">Loading the disassembler</p> : <div className="mono min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">{ins.map((i) => (
+        <button key={i.offset} onClick={() => select(i.offset, i.offset + i.size, i.text)} className={`row flex w-full gap-2 rounded-[3px] px-1.5 py-[2px] text-left ${i.mnemonic === ".byte" ? "text-faint" : "text-ink"}`}>
+          <span className="shrink-0 text-faint">{i.addr.toString(16)}</span>{" "}<span className="w-[88px] shrink-0 truncate text-edge">{i.bytes.map((x) => x.toString(16).padStart(2, "0")).join("")}</span>{" "}<span className="truncate"><span className="text-bone">{i.mnemonic}</span>{i.operands ? ` ${i.operands}` : ""}</span>
+        </button>))}</div>}
+    </div>
+  );
+}
+
+const RULES_KEY = "assay.yara", STARTER = `rule upx_sections {
+  meta: description = "UPX packer section names"
+  strings: $a = "UPX0" $b = "UPX1"
+  condition: uint16(0) == 0x5A4D and all of them
+}
+
+rule run_key {
+  meta: description = "Mentions the Run key used to start with Windows"
+  strings: $r = "CurrentVersion\\Run" nocase ascii wide
+  condition: $r
+}`;
+/** YARA rules, run against the current layer by YARA itself, compiled to WebAssembly. The rules are kept between visits. */
+function Rules() {
+  const spec = useCurrent()!, [text, setText] = useState(() => { try { return localStorage.getItem(RULES_KEY) ?? STARTER; } catch { return STARTER; } }), [res, setRes] = useState<YaraResult | null>(null), [busy, setBusy] = useState(false);
+  const run = async () => { setBusy(true); try { localStorage.setItem(RULES_KEY, text); } catch { /* not kept */ } try { setRes(await runYara(spec.bytes, text)); } catch (e) { say(String(e), true); } setBusy(false); };
+  return (
+    <div className="flex h-full flex-col p-2">
+      <textarea aria-label="YARA rules" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} className="field mono !h-40 shrink-0 resize-y py-1.5 leading-[1.5]" />
+      <button className="btn main mt-2 shrink-0" disabled={busy} onClick={() => void run()}>{busy ? "Running" : "Run rules"}</button>
+      {res && <div className="mt-2 min-h-0 flex-1 overflow-y-auto text-[12px]">
+        {res.errors.map((e, i) => <p key={i} role="alert" className="text-bad">Line {e.line}: {e.message}</p>)}
+        {res.warnings.map((e, i) => <p key={i} className="text-mute">Line {e.line}: {e.message}</p>)}
+        {!res.errors.length && <p className="mb-1 font-medium text-bone">{res.matches.length ? `${res.matches.length} rule${res.matches.length === 1 ? "" : "s"} matched` : "No rule matched"}</p>}
+        {res.matches.map((m) => <div key={m.rule} className="mb-2"><div className="text-bone">{m.rule}</div>{Object.entries(m.meta).map(([k, v]) => <div key={k} className="text-mute">{k}: {v}</div>)}
+          {m.strings.slice(0, 200).map((x, i) => <button key={i} onClick={() => select(x.at, x.at + x.length, `${m.rule}: ${x.id}`, true)} className="row mono block w-full rounded-[3px] px-1.5 text-left text-ink">{x.id} at {hex(x.at)}</button>)}</div>)}
+      </div>}
+    </div>
+  );
 }
 
 /** One key byte. Drag up and down, scroll, or use the arrow keys. */

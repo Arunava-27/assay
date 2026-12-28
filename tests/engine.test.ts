@@ -60,8 +60,8 @@ describe("evidence", () => {
   test("findings about a parsed part point at it", () => expect(by("WAV audio").part).toBe(fw.parts.find((p) => p.name === "WAV audio")!.id));
   test("analysis reports each module, in the order it ran", () => {
     const seen: string[] = [], a = analyse(load("bells.wav"), (s) => seen.push(s));
-    expect(seen).toEqual(["Material", "Formats", "Hidden layers"]);
-    expect(a.modules.map((m) => [m.name, m.status])).toEqual([["Material", "done"], ["Formats", "done"], ["Hidden layers", "done"]]);
+    expect(seen).toEqual(["Material", "Formats", "Hidden layers", "Intel"]);
+    expect(a.modules.map((m) => [m.name, m.status])).toEqual([["Material", "done"], ["Formats", "done"], ["Hidden layers", "done"], ["Intel", "done"]]);
   });
 });
 

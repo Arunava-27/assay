@@ -11,7 +11,7 @@ export function IconBtn({ n, label, on, keys, ...p }: { n: string; label: string
 export function Tabs<T extends string>({ items, value, onChange, label }: { items: [T, ReactNode][]; value: T; onChange: (v: T) => void; label: string }) {
   const ref = useRef<HTMLDivElement>(null);
   return (
-    <div ref={ref} role="tablist" aria-label={label} className="flex shrink-0 gap-4 border-b border-line px-3" onKeyDown={(e) => {
+    <div ref={ref} role="tablist" aria-label={label} className="flex shrink-0 gap-3 border-b border-line px-3" onKeyDown={(e) => {
       const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
       if (!d) return;
       e.preventDefault(); e.stopPropagation();

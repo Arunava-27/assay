@@ -19,8 +19,8 @@ export interface Specimen { id: string; name: string; bytes: Uint8Array; parent?
 export interface Selection { start: number; end: number; count: number; name: string; mask?: Uint8Array; hits?: number[] }
 export interface Mark { id: string; name: string; start: number; end: number }
 export interface Treat { op: Op; key: number[] }
-export type Side = "findings" | "structure" | "marks";
-export type Tab = "hex" | "values" | "strings" | "treat";
+export type Side = "findings" | "structure" | "intel" | "marks";
+export type Tab = "hex" | "values" | "strings" | "treat" | "code" | "rules";
 interface Prefs { lens: Lens; color: ColorMode; leftW: number; rightW: number; coreH: number; leftOpen: boolean; rightOpen: boolean; side: Side; tab: Tab; hints: boolean; le: boolean; radix: "hex" | "bits" }
 interface State extends Prefs {
   specimens: Specimen[]; active: string | null; selection: Selection | null; hover: number; cursor: number; focus: [number, number] | null;
