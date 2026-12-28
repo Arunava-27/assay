@@ -47,6 +47,15 @@ The app opens on a made-up firmware image with nine layers buried in it.
 - A file whose name promises one format but whose bytes are another (a `.jpg` that is a PNG, an `.exe` that is a GIF) is reported, and so is a strong signature at the start of a file with no valid structure behind it. The name is compared with the content, never used to decide what it is.
 - Repeated 16-byte blocks among random-looking bytes are reported: the trace a block cipher leaves in ECB mode. **Show copies** selects them, and N steps through them.
 
+## CTF tools
+
+- Flag-shaped strings (a name with flag or CTF in it, or HTB, THM, DUCTF, CSAW, SECCON, then text in braces) are found in every file and layer.
+- Text with no flag in sight is searched for one under layers of encoding: base64, base32, base85, hex, binary, URL encoding, ROT13, ROT47, reversal, gzip and zlib, six steps deep. **Decodes to a flag** opens each step as a layer. **Solve** in the Treat tab does the same for a selection.
+- The Treat tab decodes any of those by hand, ranks every single-byte XOR key, and recovers a repeating XOR key from a piece of known plaintext such as `flag{`. Key bytes the known text does not reach are set to 00 for you to turn.
+- **Save recipe** (under Provenance) writes every step from the file on disk to the current layer as JSON. **Replay a recipe** (`Ctrl+K`) applies one to the current layer.
+- PNG and BMP pictures are checked for data in the lowest bit of their colour values. EXIF (camera, software, time, GPS) and PNG text chunks are shown with the picture's details. WAV files show a spectrogram.
+- Hex searches (`de ad be ef`) match exactly; text searches match either case.
+
 ## Evidence and provenance
 
 - Every finding shows how sure it is (high, medium or low), the method that found it, and the evidence. Select a finding to read its evidence. High means verified against the bytes, such as matching checksums.
@@ -88,3 +97,4 @@ On Windows, point `CHROME` at Chrome first, for example in Git Bash: `export CHR
 - 7-Zip and RAR contents, and other compression than gzip, zlib and deflate, are listed but not opened.
 - Marks and settings are remembered. Open files are not, so reopen them after a reload. Marks are saved under the file's SHA-256, so marks made before version 2 do not carry over.
 - Confidence is a judgement from fixed rules, not a probability.
+- Picture decoding for the lowest-bit check covers 8-bit PNGs that are not interlaced and uncompressed 24- and 32-bit BMPs. Flags written in UTF-16 are not found.

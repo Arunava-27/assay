@@ -8,6 +8,9 @@ LIKE[9] = LIKE[13] = -0.8;
 for (let i = 48; i < 58; i++) LIKE[i] = 0.5;
 for (const [c, f] of Object.entries(FREQ)) LIKE[c.charCodeAt(0)] = Math.log2(f);
 
+/** How much bytes read like English text: the average log-likelihood per byte, higher is more like it. */
+export function englishScore(b: Uint8Array, from = 0, to = b.length): number { let s = 0; for (let i = from; i < to; i++) s += LIKE[b[i]]; return to > from ? s / (to - from) : -7; }
+
 export interface KeyGuess { key: number[]; score: number; text: boolean }
 
 /** Recovers a repeating XOR key without knowing its length.
@@ -101,10 +104,12 @@ export function parsePattern(q: string): (number | null)[] | null {
     return hex.match(/../g)!.map((x) => (x === "??" ? null : parseInt(x, 16)));
   return [...new TextEncoder().encode(t.replace(/^"(.*)"$/, "$1"))];
 }
-export function findAll(b: Uint8Array, p: (number | null)[], limit = 20_000): number[] {
+/** Whether a query is hex bytes, which must match exactly, rather than text, which matches either case. */
+export const isHexPattern = (q: string) => { const t = q.trim(), h = t.replace(/^(hex:|0x)/i, "").replace(/[\s,]+/g, ""); return (/^(hex:|0x)/i.test(t) || /^([0-9a-f?]{2}\s+)+[0-9a-f?]{2}$/i.test(t)) && /^([0-9a-f]{2}|\?\?)+$/i.test(h); };
+export function findAll(b: Uint8Array, p: (number | null)[], limit = 20_000, anyCase = true): number[] {
   const out: number[] = [], lead = p.findIndex((x) => x !== null);
   if (lead < 0) return out;
-  const fold = (v: number) => (v >= 65 && v <= 90 ? v + 32 : v), ascii = p.every((x) => x !== null && x >= 32 && x < 127);
+  const fold = (v: number) => (v >= 65 && v <= 90 ? v + 32 : v), ascii = anyCase && p.every((x) => x !== null && x >= 32 && x < 127);
   const eq = ascii ? (a: number, c: number | null) => fold(a) === fold(c!) : (a: number, c: number | null) => c === null || a === c;
   outer: for (let i = 0; i + p.length <= b.length && out.length < limit; i++) {
     if (!eq(b[i + lead], p[lead])) continue;

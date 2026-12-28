@@ -2,14 +2,15 @@ import { create } from "zustand";
 import * as audio from "./audio";
 import { hex, size } from "./core/analyse";
 import { carveBundle, carvedFiles } from "./core/carving";
-import { findAll, parsePattern, type Op } from "./core/decode";
+import { solve } from "./core/ctf";
+import { findAll, isHexPattern, parsePattern, type Op } from "./core/decode";
 import { derive, deriveSync, explain, type Derivation } from "./core/derive";
 import type { Lens } from "./core/layout";
 import { sameBytes, type Hashes } from "./core/hash";
 import { Jobs, type Port } from "./core/jobs";
 import { repeatedBlocks } from "./core/repeats";
 import { findPeriod } from "./core/stats";
-import { extractable, type Analysis, type Finding, type Part, type Region } from "./core/types";
+import { extractable, type Analysis, type Codec, type Finding, type Part, type Region } from "./core/types";
 import type { ColorMode } from "./gl/scope";
 
 export const MAX_FILE = 64 * 1024 * 1024;
@@ -145,7 +146,7 @@ export const regionAt = (at: number): Region | undefined => current()?.analysis?
 export function search(q: string) {
   const s = current(), p = parsePattern(q);
   if (!s || !p) return;
-  const hits = findAll(s.bytes, p);
+  const hits = findAll(s.bytes, p, 20_000, !isHexPattern(q));
   if (!hits.length) return say(`No match for ${q} in ${s.name}.`, true);
   const m = new Uint8Array(s.bytes.length);
   for (const h of hits) m.fill(1, h, h + p.length);
@@ -194,6 +195,7 @@ export function run(f: Finding) {
   if (a.do === "base64") return void decode64(f.start, f.end);
   if (a.do === "open") return void cut(f.start, f.end, f.title);
   if (a.do === "repeats") return showRepeats(f.start, f.end, a.size);
+  if (a.do === "chain") return openNested(a.steps);
   if (a.do === "listen") { stopAudio(); select(f.start, f.end, f.title, true); return listen(); }
   if (a.do === "rows") { setRows(a.width, f.start); set({ lens: "rows", color: a.picture ? (a.width % 3 === 0 || a.bgr ? "pixels" : "value") : get().color, bgr: !!a.bgr }); select(f.start, f.end, f.title, true); return; }
   select(f.start, f.end, f.title, true);
@@ -250,6 +252,37 @@ function download(body: BlobPart, name: string) {
   el.href = url; el.download = name; el.click();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
+/** The provenance chain from the file on disk to this layer, as steps any copy of that file can replay. */
+export function saveRecipe() {
+  const s = current(), all = get().specimens, chain: Specimen[] = [];
+  for (let x: Specimen | undefined = s ?? undefined; x; x = all.find((y) => y.id === x!.parent)) chain.unshift(x);
+  if (chain.length < 2) return say("This is the file itself: there are no steps to save.", true);
+  const recipe = { tool: "Assay", kind: "recipe", root: { name: chain[0].name, sha256: chain[0].hashes?.sha256 }, steps: chain.slice(1).map((x) => ({ name: x.name, from: x.from })) };
+  download(JSON.stringify(recipe, null, 1), `${s!.name}.recipe.json`);
+}
+export function replayRecipe(text: string) {
+  const s = current();
+  let r: { root?: { sha256?: string }; steps?: { name: string; from: Derivation }[] };
+  try { r = JSON.parse(text); } catch { return say("That file is not a recipe: it is not JSON.", true); }
+  if (!s || !Array.isArray(r.steps) || !r.steps.every((x) => x && typeof x.name === "string" && x.from && typeof x.from.op === "string")) return say("That file is not an Assay recipe.", true);
+  if (r.root?.sha256 && s.hashes && r.root.sha256 !== s.hashes.sha256) say("This layer is not the file the recipe was made from. Replaying it anyway.", true);
+  openNested(r.steps);
+}
+/** Decodes the selection, or the whole layer, as one encoding, into a new layer. */
+export function decodeScope(codec: Codec | "rot13") {
+  const r = scope();
+  void spawn(codec === "rot13" ? "ROT13" : codec, codec === "rot13" ? { op: "rot", n: 13, start: r.start, end: r.end } : { op: "decode", codec, start: r.start, end: r.end });
+}
+/** Searches chains of decodings for a flag, and opens the chain it finds as layers. */
+export function solveScope() {
+  const s = current(), r = scope();
+  if (!s) return;
+  const found = solve(s.bytes.subarray(r.start, r.end), { millis: 3000 });
+  if (!found) return say("No flag within six decoding steps. Try a key, or decode by hand.", true);
+  openNested(found.steps.map((x, i) => (i ? x : { ...x, from: { ...x.from, start: x.from.start + r.start, end: x.from.end + r.start } })));
+  say(`${found.steps.map((x) => x.name).join(" → ")} gives ${found.flag}`);
+}
+
 /** Every embedded file and every object found inside, each checked, in one ZIP with a manifest. */
 export function exportCarved() {
   const s = current(), a = s?.analysis;

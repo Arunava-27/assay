@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { size } from "../core/analyse";
 import { LENSES } from "../core/layout";
-import { activate, addMark, clear, cut, listen, openFiles, openSample, resetView, SAMPLES, scope, step, useCurrent, useStore, type Specimen } from "../store";
+import { activate, addMark, clear, cut, listen, replayRecipe, openFiles, openSample, resetView, SAMPLES, scope, step, useCurrent, useStore, type Specimen } from "../store";
 import { Grip, Icon, IconBtn } from "./bits";
 import { Core } from "./Core";
 import { Left } from "./Left";
@@ -68,6 +68,7 @@ export function App() {
         <div className="flex min-w-0 flex-1 flex-col"><Stage /><Core /></div>
         {rightOpen && <aside aria-label="Inspector" className={`${side} border-l border-line max-[899px]:right-0`} style={{ width: rightW }}><Grip axis="x" label="Resize the inspector" className="-left-1" onMove={(d) => set((s) => ({ rightW: clamp(s.rightW - d, 330, 680) }))} /><Right /></aside>}
       </main>
+      <input type="file" hidden accept=".json,application/json" data-testid="recipe" aria-label="Recipe to replay" onChange={(e) => { const f = e.target.files?.[0]; if (f) void f.text().then(replayRecipe); e.target.value = ""; }} />
       <AnimatePresence>
         {picker && <Picker key="p" />}
         {help && <Modal key="h" title="Keyboard shortcuts" onClose={() => set({ help: false })}><dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2">{KEYS.map(([k, t]) => <div key={k} className="contents"><dt className="text-bone">{k}</dt><dd className="text-mute">{t}</dd></div>)}</dl></Modal>}

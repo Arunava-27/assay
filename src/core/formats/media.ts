@@ -1,3 +1,4 @@
+import { inflateSync } from "../decode";
 import { crc32 } from "../hash";
 import type { Check, Field, Part } from "../types";
 import { count, hex, part, reader, short } from "./read";
@@ -11,6 +12,7 @@ export function png(b: Uint8Array, o: number): Part {
     type = r.s(p + 4, 4);
     if (!/^[A-Za-z]{4}$/.test(type) || (!chunks && type !== "IHDR")) throw new RangeError("bad chunk");
     if (p + 12 + n > b.length) { kids.push(part(type, p, b.length, { note: "cut short" })); p = b.length; cut = true; break; }
+    if (type === "tEXt" || type === "zTXt" || type === "iTXt") { const t = pngText(b, type, p + 8, p + 8 + n); if (t) fields.push({ name: `Text: ${t[0]}`, value: t[1], at: p + 8, size: n }); }
     if (type === "IHDR") fields.push({ name: "Size", value: `${r.u32(p + 8)} × ${r.u32(p + 12)}`, at: p + 8, size: 8 }, { name: "Bit depth", value: String(r.u8(p + 16)), at: p + 16, size: 1 });
     chunks++;
     if (crc32(b, p + 4, p + 8 + n) !== r.u32(p + 8 + n)) bad++;
@@ -59,6 +61,7 @@ export function jpeg(b: Uint8Array, o: number): Part {
     const m = r.u8(p + 1), n = r.u16(p + 2);
     if (n < 2 || m < 0xc0) throw new RangeError("bad marker");
     if (m >= 0xc0 && m <= 0xc2) fields.push({ name: "Size", value: `${r.u16(p + 7)} × ${r.u16(p + 5)}`, at: p + 5, size: 4 });
+    if (m === 0xe1 && r.s(p + 4, 6) === "Exif\0\0") { try { fields.push(...exif(b, p + 10, p + 2 + n)); } catch { /* unreadable EXIF leaves the picture readable */ } }
     kids.push(part(m >= 0xe0 && m <= 0xef ? `APP${m - 0xe0}` : ({ 0xdb: "Quantisation table", 0xc4: "Huffman table", 0xda: "Scan header", 0xfe: "Comment" } as Record<number, string>)[m] ?? `Marker ${m.toString(16)}`, p, p + 2 + n));
     p += 2 + n;
     if (m === 0xda) break;
@@ -242,4 +245,37 @@ export function mkv(b: Uint8Array, o: number, limit: number): Part {
   kids.push(part("Segment", s, end, { note: n < 0 ? "size not stated" : undefined }));
   const check: Check = want > b.length ? short(want - o, b.length - o) : { ok: true, text: "The element sizes add up to the end of the segment." };
   return part(doc === "webm" ? "WebM video" : "Matroska video", o, end, { check, children: kids, fields: [{ name: "Document type", value: doc }, ...(version ? [{ name: "Version", value: version }] : [])] });
+}
+
+/** A PNG text chunk: Latin-1 in tEXt, compressed in zTXt, UTF-8 and maybe compressed in iTXt. */
+function pngText(b: Uint8Array, type: string, s: number, e: number): [string, string] | null {
+  const z = b.indexOf(0, s);
+  if (z < 0 || z >= e) return null;
+  const key = String.fromCharCode(...b.subarray(s, z)), latin = new TextDecoder("latin1"), clip = (t: string) => t.slice(0, 500);
+  try {
+    if (type === "tEXt") return [key, clip(latin.decode(b.subarray(z + 1, e)))];
+    if (type === "zTXt") return [key, clip(latin.decode(inflateSync(b.subarray(z + 2, e), "deflate", 1 << 20)))];
+    const packed = b[z + 1], lang = b.indexOf(0, z + 3), trans = b.indexOf(0, lang + 1), body = b.subarray(trans + 1, e);
+    return [key, clip(new TextDecoder().decode(packed ? inflateSync(body, "deflate", 1 << 20) : body))];
+  } catch { return [key, "(could not be read)"]; }
+}
+
+/** The EXIF tags that matter in an investigation: camera, software, when, and where. t is the start of its TIFF block. */
+function exif(b: Uint8Array, t: number, end: number): Field[] {
+  const le = b[t] === 0x49, d = new DataView(b.buffer, b.byteOffset, b.byteLength), u16 = (o: number) => d.getUint16(t + o, le), u32 = (o: number) => d.getUint32(t + o, le);
+  const ifd = (o: number) => {
+    const tags = new Map<number, { type: number; n: number; at: number }>();
+    if (!o || t + o + 2 > end) return tags;
+    for (let i = 0, c = u16(o); i < c && i < 200; i++) { const e = o + 2 + i * 12, type = u16(e + 2), n = u32(e + 4), size = n * ({ 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1, 10: 8 } as Record<number, number>)[type]!; tags.set(u16(e), { type, n, at: size > 4 ? u32(e + 8) : e + 8 }); }
+    return tags;
+  };
+  const text = (m: Map<number, { type: number; n: number; at: number }>, k: number) => { const x = m.get(k); return x && x.type === 2 ? String.fromCharCode(...b.subarray(t + x.at, t + x.at + x.n)).replace(/\0.*$/s, "").trim() : ""; };
+  const angle = (m: Map<number, { type: number; n: number; at: number }>, k: number) => { const x = m.get(k); if (!x || x.type !== 5 || x.n < 3) return NaN; let v = 0; for (let i = 0; i < 3; i++) v += u32(x.at + i * 8) / (u32(x.at + i * 8 + 4) || 1) / 60 ** i; return v; };
+  const top = ifd(u32(4)), sub = ifd(top.get(0x8769) ? u32(top.get(0x8769)!.at) : 0), gps = ifd(top.get(0x8825) ? u32(top.get(0x8825)!.at) : 0), out: Field[] = [];
+  const camera = `${text(top, 0x010f)} ${text(top, 0x0110)}`.trim(), when = text(sub, 0x9003) || text(top, 0x0132), lat = angle(gps, 2), lon = angle(gps, 4);
+  if (camera) out.push({ name: "Camera", value: camera });
+  if (text(top, 0x0131)) out.push({ name: "Software", value: text(top, 0x0131) });
+  if (when) out.push({ name: "Taken", value: when.replace(/^(\d{4}):(\d\d):(\d\d)/, "$1-$2-$3") });
+  if (!isNaN(lat) && !isNaN(lon)) out.push({ name: "GPS", value: `${(text(gps, 1) === "S" ? -lat : lat).toFixed(4)}, ${(text(gps, 3) === "W" ? -lon : lon).toFixed(4)}` });
+  return out;
 }

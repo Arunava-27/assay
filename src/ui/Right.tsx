@@ -5,9 +5,11 @@ import { toAddress } from "../core/address";
 import { explain } from "../core/derive";
 import { hashes, type Hashes } from "../core/hash";
 import { interpret } from "../core/interpret";
+import { spectrogram, wavSamples } from "../core/spectrum";
+import { bruteXor, cribXor } from "../core/ctf";
 import { entropyOf, histogram } from "../core/stats";
 import { CLASS_COLOR } from "../palette";
-import { activate, addMark, cut, decode64, decompress, peel, save, scope, say, select, step, useCurrent, useStore, type Tab } from "../store";
+import { activate, addMark, decodeScope, saveRecipe, solveScope, cut, decode64, decompress, peel, save, scope, say, select, step, useCurrent, useStore, type Tab } from "../store";
 import { IconBtn, Tabs } from "./bits";
 
 const set = useStore.setState;
@@ -50,6 +52,7 @@ export function Right() {
         <Histogram h={read.h} total={read.n} />
         <p className="mt-1.5 text-[12px]">{say8(read.e)}</p>
         <Picture />
+        <Spectrogram />
         {fields.length > 0 && <dl className="mt-2.5 grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5 border-t border-line pt-2.5 text-[12px]">{fields.map((f) => <div key={f.name} className="contents"><dt className="text-mute">{f.name}</dt><dd className="truncate text-right text-bone">{f.at !== undefined ? <button className="underline decoration-edge underline-offset-3 hover:decoration-bone" onClick={() => select(f.at!, f.at! + (f.size ?? 1), f.name, true)}>{f.value}</button> : f.value}</dd></div>)}</dl>}
         {!sel && <Provenance />}
         {sel && !sel.mask && <SelectionHashes key={`${spec.id}:${sel.start}:${sel.end}`} start={sel.start} end={sel.end} />}
@@ -73,6 +76,7 @@ function Provenance() {
   return <section aria-label="Provenance" className="mt-2.5 border-t border-line pt-2.5 text-[12px]">
     {parent && spec.from && <p className="mb-1.5 text-mute">Made from <button className="text-bone underline decoration-edge underline-offset-3 hover:decoration-bone" onClick={back} title="Show the bytes this was made from">{parent.name}</button> by <span className="text-ink">{explain(spec.from)}</span></p>}
     {spec.hashes ? <HashList h={spec.hashes} /> : <p className="text-faint">Working out the hashes</p>}
+    {spec.from && <button className="btn mt-2 !h-6 !px-2 text-[11.5px]" onClick={saveRecipe} title="Every step from the file on disk to this layer, as JSON that replays on any copy of that file">Save recipe</button>}
   </section>;
 }
 
@@ -82,6 +86,25 @@ function SelectionHashes({ start, end }: { start: number; end: number }) {
   return <section aria-label="Selection hashes" className="mt-2.5 border-t border-line pt-2.5 text-[12px]">
     {h ? <HashList h={h} /> : <button className="btn !h-6 !px-2 text-[11.5px]" onClick={() => setH(hashes(spec.bytes.subarray(start, end)))}>Hash these bytes</button>}
   </section>;
+}
+
+/** Sound as frequency against time. Pictures drawn into audio show up here, and nowhere else. */
+function Spectrogram() {
+  const spec = useCurrent()!, sel = useStore((s) => s.selection), ref = useRef<HTMLCanvasElement>(null);
+  const wav = spec.analysis?.parts.find((p) => p.name === "WAV audio" && (sel ? p.start === sel.start && p.end === sel.end : p.start === 0 && spec.analysis!.parts.length === 1));
+  const g = useMemo(() => { if (!wav) return null; const w = wavSamples(spec.bytes, wav); return w && w.samples.length >= 1024 ? { ...spectrogram(w.samples, w.rate, 512, 480), seconds: w.samples.length / w.rate } : null; }, [spec, wav]);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !g) return;
+    el.width = g.cols; el.height = g.bins;
+    const c = el.getContext("2d")!, img = c.createImageData(g.cols, g.bins), lo = Math.max(g.min, g.max - 90);
+    for (let x = 0; x < g.cols; x++) for (let k = 0; k < g.bins; k++) {
+      const t = Math.max(0, Math.min(1, (g.data[x * g.bins + k] - lo) / (g.max - lo))), o = ((g.bins - 1 - k) * g.cols + x) * 4;
+      img.data[o] = 12 + t * t * 221; img.data[o + 1] = 13 + t * t * t * 215; img.data[o + 2] = 15 + t * 199; img.data[o + 3] = 255;
+    }
+    c.putImageData(img, 0, 0);
+  }, [g]);
+  return g ? <canvas ref={ref} role="img" aria-label={`Spectrogram, 0 to ${g.maxHz.toLocaleString("en")} Hz, ${g.seconds.toFixed(1)} seconds`} className="mt-3 block h-28 w-full rounded-[3px] border border-line [image-rendering:pixelated]" /> : null;
 }
 
 /** Images the browser can decode are shown as they are meant to look. */
@@ -161,9 +184,32 @@ function TreatPanel() {
       {treat && <><pre data-testid="preview" className="mono mb-3 max-h-40 overflow-hidden whitespace-pre-wrap break-all rounded-[4px] border border-line bg-base p-2.5 leading-[1.6] text-ink">{sample}</pre><button className="btn main w-full" onClick={peel}>Open the result as a layer</button></>}
       <h3 className="mb-2 mt-5 font-medium text-bone">Unpack</h3>
       <div className="flex flex-wrap gap-2">{([["gzip", "gzip"], ["deflate", "zlib"], ["deflate-raw", "deflate"]] as const).map(([f, t]) => <button key={f} className="btn" onClick={() => decompress(r.start, r.end, f)}>{t}</button>)}<button className="btn" onClick={() => decode64(r.start, r.end)}>base64</button></div>
+      <h3 className="mb-2 mt-5 font-medium text-bone">Decode</h3>
+      <div className="flex flex-wrap gap-2">{(["base32", "base85", "hex", "binary", "url", "rot13", "rot47", "reverse"] as const).map((c) => <button key={c} className="btn" onClick={() => decodeScope(c)}>{c === "rot13" ? "ROT13" : c === "rot47" ? "ROT47" : c === "url" ? "URL" : c}</button>)}</div>
+      <button className="btn main mt-3 w-full" onClick={solveScope} title="Tries chains of decodings and decompressions, six steps deep, until a flag appears">Solve: look for a flag</button>
+      <XorTools />
     </div>
   );
 }
+/** Single-byte keys ranked by how English the result reads, and a key recovered from a piece of known plaintext. */
+function XorTools() {
+  const spec = useCurrent()!, r = scope(useStore.getState()), [keys, setKeys] = useState<ReturnType<typeof bruteXor> | null>(null), [crib, setCrib] = useState("");
+  const use = (key: number[]) => set({ treat: { op: "xor", key } });
+  const find = () => {
+    const k = cribXor(spec.bytes.subarray(r.start, r.end), new TextEncoder().encode(crib));
+    if (!k) return say("The known text does not fit a repeating key of up to 32 bytes here.", true);
+    use(k.key.map((x) => x ?? 0));
+    const known = k.key.filter((x) => x !== null).length;
+    say(k.complete ? `Found a ${k.key.length}-byte key` : `Found ${known} of ${k.key.length} key bytes. The others are set to 00: turn their wheels.`);
+  };
+  return <>
+    <h3 className="mb-2 mt-5 font-medium text-bone">XOR</h3>
+    <div className="mb-2 flex gap-2"><input className="field" aria-label="Known text" placeholder="Known text, such as flag{" value={crib} onChange={(e) => setCrib(e.target.value)} /><button className="btn" aria-label="Recover key from known text" disabled={crib.length < 2} onClick={find}>Recover</button></div>
+    {!keys ? <button className="btn w-full" onClick={() => setKeys(bruteXor(spec.bytes.subarray(r.start, Math.min(r.end, r.start + 4096))))}>Try every single-byte key</button>
+      : keys.map((k) => <button key={k.key} onClick={() => use([k.key])} className="row mono flex w-full gap-3 rounded-[3px] px-1.5 py-[3px] text-left"><span className="text-bone">{k.key.toString(16).padStart(2, "0")}</span><span className="truncate text-ink">{new TextDecoder("latin1").decode(k.preview).replace(/[^\x20-\x7e]/g, "·")}</span></button>)}
+  </>;
+}
+
 /** One key byte. Drag up and down, scroll, or use the arrow keys. */
 function Wheel({ v, max, onChange, label }: { v: number; max: number; onChange: (v: number) => void; label: string }) {
   const ref = useRef<HTMLDivElement>(null), from = useRef([0, 0]), now = useRef({ v, onChange }); now.current = { v, onChange };

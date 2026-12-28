@@ -245,6 +245,25 @@ def gpt_disk():
     return disk + bytes(total * 512 - len(disk))
 files["gpt.img"] = gpt_disk()
 
+# CTF: a message in the lowest bit of each colour value (red, green, blue, left to right, top to bottom, most significant bit first),
+# EXIF with GPS, and a PNG text chunk
+def lsb_pixels():
+    px = bytearray(picture(64, 48).tobytes()); msg = b"flag{lsb_in_the_low_bits}\0"
+    for i, bit in enumerate((c >> (7 - k)) & 1 for c in msg for k in range(8)): px[i] = (px[i] & 0xFE) | bit
+    return Image.frombytes("RGB", (64, 48), bytes(px))
+files["lsb.png"], files["lsb.bmp"] = save(lsb_pixels(), "PNG"), save(lsb_pixels(), "BMP")
+def exif_jpg():
+    from PIL import ExifTags
+    exif = Image.Exif(); exif[0x010F] = "Kestrel Optics"; exif[0x0110] = "KO-7"; exif[0x0131] = "assay corpus"; exif[0x0132] = "2026:11:01 12:00:00"
+    exif[ExifTags.IFD.GPSInfo] = {1: "N", 2: (51.0, 30.0, 0.0), 3: "W", 4: (0.0, 7.0, 39.0)}
+    return save(picture(64, 48), "JPEG", quality=80, exif=exif.tobytes())
+files["exif.jpg"] = exif_jpg()
+def text_png():
+    from PIL.PngImagePlugin import PngInfo
+    info = PngInfo(); info.add_text("Comment", "flag{text_chunk}"); info.add_text("Author", "assay corpus", zip=True)
+    return save(picture(32, 32), "PNG", pnginfo=info)
+files["comment.png"] = text_png()
+
 # Damaged, nested, appended and polyglot
 files["cut.gif"] = files["image.gif"][:len(files["image.gif"]) // 2]
 files["cut.pcap"] = files["capture.pcap"][:-40]

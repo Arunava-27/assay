@@ -12,13 +12,18 @@ export type Derivation = { start: number; end: number } & (
   | { op: "inflate"; format: "gzip" | "deflate" | "deflate-raw" }
   | { op: "base64" }
   | { op: "treat"; treat: "xor" | "add" | "rol" | "not"; key: number[] }
+  | { op: "decode"; codec: Codec }
+  | { op: "rot"; n: number }
+  | { op: "lsb"; channels: Channels } /* the lowest bit of each colour value of the image in start..end */
 );
+export type Codec = "base64" | "base32" | "base85" | "hex" | "binary" | "url" | "rot47" | "reverse";
+export type Channels = "rgb" | "bgr" | "r" | "g" | "b" | "rgba";
 /** A named span: a file format element, or something carved out of unknown bytes. maps: for programs, sections first, then segments.
  *  extract: how to get the object this part holds, such as an archive member. leaf: extractable, but not worth opening automatically. */
 export interface Part { id: string; name: string; start: number; end: number; note?: string; fields?: Field[]; children?: Part[]; check?: Check; maps?: Mapping[]; extract?: Derivation; leaf?: boolean }
 /** An object found inside another and opened automatically. from: how to make its bytes from its parent's. */
 export interface Nested { name: string; from: Derivation; size: number; format: string; findings: number; sha256: string; children: Nested[]; skipped?: string }
-export type Action = { do: "xor"; key: number[] } | { do: "inflate"; format: "gzip" | "deflate" | "deflate-raw" } | { do: "base64" } | { do: "rows"; width: number; picture?: boolean; bgr?: boolean } | { do: "open" } | { do: "listen" } | { do: "repeats"; size: number } | { do: "none" };
+export type Action = { do: "xor"; key: number[] } | { do: "inflate"; format: "gzip" | "deflate" | "deflate-raw" } | { do: "base64" } | { do: "rows"; width: number; picture?: boolean; bgr?: boolean } | { do: "open" } | { do: "listen" } | { do: "repeats"; size: number } | { do: "chain"; steps: { name: string; from: Derivation }[] } | { do: "none" };
 /** High: verified against the bytes, such as matching checksums. Medium: consistent, but not cross-checked. Low: a weak statistical hint. */
 export type Confidence = "high" | "medium" | "low";
 export interface Finding {
@@ -32,4 +37,4 @@ export interface Analysis {
 }
 export const BLOCK = 64;
 /** Whether running a finding's action produces a new layer. */
-export const extractable = (f: Finding) => ["xor", "inflate", "base64", "open"].includes(f.action.do);
+export const extractable = (f: Finding) => ["xor", "inflate", "base64", "open", "chain"].includes(f.action.do);

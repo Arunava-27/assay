@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { createCipheriv, createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { unzipSync } from "fflate";
+import { gzipSync, unzipSync } from "fflate";
 import { chromium } from "playwright-core";
 const URL_ = process.env.ASSAY_URL ?? "http://127.0.0.1:4173/";
 const b = await chromium.launch({ executablePath: process.env.CHROME ?? "/usr/bin/google-chrome", args: ["--enable-gpu", "--use-angle=gl", "--ignore-gpu-blocklist", "--autoplay-policy=no-user-gesture-required"] });
@@ -180,6 +180,41 @@ const tests = {
   "a file named for one format but holding another is called out": async (p) => {
     await give(p, "holiday.jpg", readFileSync(new URL("./corpus/appended.png", import.meta.url))); await heading(p).filter({ hasText: "holiday.jpg" }).waitFor(); await ready(p);
     await finding(p, "Named .jpg, but it is a PNG image").waitFor();
+  },
+  "a layered encoding is solved, each step is a layer, and the recipe replays": async (p) => {
+    const rot13 = (t) => t.replace(/[a-z]/gi, (c) => String.fromCharCode(((c.charCodeAt(0) & 31) + 12) % 26 + (c.charCodeAt(0) & 96) + 1));
+    const secret = "the relay keeps its notes here. flag{chained_decoders_work} and nothing else.", layered = Buffer.from(gzipSync(Buffer.from(Buffer.from(rot13(secret)).toString("hex")))).toString("base64"); // fflate returns a Uint8Array, whose toString ignores "base64"
+    await give(p, "challenge.txt", Buffer.from(layered)); await heading(p).filter({ hasText: "challenge.txt" }).waitFor(); await ready(p);
+    await finding(p, "Decodes to a flag").getByRole("button", { name: "Open" }).click(); await heading(p).filter({ hasText: "ROT13" }).waitFor();
+    const trail = () => p.getByRole("navigation", { name: "Layers" }).getByRole("button").allTextContents();
+    assert.deepEqual(await trail(), ["challenge.txt", "base64", "gzip", "hex", "ROT13"]);
+    await inspector(p).getByRole("tab", { name: "Strings" }).click(); await inspector(p).getByText(/flag\{chained_decoders_work\}/).first().waitFor();
+    const [d] = await Promise.all([p.waitForEvent("download"), inspector(p).getByRole("button", { name: "Save recipe" }).click()]), recipe = JSON.parse(readFileSync(await d.path(), "utf8"));
+    assert.deepEqual(recipe.steps.map((x) => x.name), ["base64", "gzip", "hex", "ROT13"]);
+    await p.getByRole("navigation", { name: "Layers" }).getByRole("button", { name: "challenge.txt" }).click(); await heading(p).filter({ hasText: "challenge.txt" }).waitFor();
+    await p.getByTestId("recipe").setInputFiles(await d.path()); await heading(p).filter({ hasText: "ROT13" }).waitFor();
+  },
+  "the Treat tab decodes, brute-forces single-byte XOR and recovers a key from known text": async (p) => {
+    await finding(p, "Hidden with a repeating key").locator("button").first().click(); await heading(p).filter({ hasText: "Hidden with a repeating key" }).waitFor();
+    await inspector(p).getByRole("tab", { name: "Treat" }).click();
+    await inspector(p).getByLabel("Known text", { exact: true }).fill("relay.example.net"); await inspector(p).getByRole("button", { name: "Recover key from known text" }).click();
+    await p.waitForFunction(() => document.querySelector("[aria-label='Key as text or hex']")?.value === "MAGPIE7!", null, { timeout: 8000 });
+    const one = Buffer.from("the relay keeps its notes here, and nothing else. ".repeat(8)).map((v) => v ^ 0x5a);
+    await give(p, "single.bin", one); await heading(p).filter({ hasText: "single.bin" }).waitFor(); await ready(p);
+    await inspector(p).getByRole("tab", { name: "Treat" }).click(); await inspector(p).getByRole("button", { name: "Try every single-byte key" }).click();
+    await inspector(p).getByRole("button", { name: /^5a .*the relay/ }).click();
+    assert.equal(await inspector(p).getByLabel("Key as text or hex").inputValue(), "Z"); // 0x5A is printable, so the key reads as text
+    await give(p, "words.txt", Buffer.from("01100110 01101100 01100001 01100111")); await heading(p).filter({ hasText: "words.txt" }).waitFor(); await ready(p);
+    await inspector(p).getByRole("tab", { name: "Treat" }).click(); await inspector(p).getByRole("button", { name: "binary", exact: true }).click();
+    await heading(p).filter({ hasText: "binary" }).waitFor(); await inspector(p).getByRole("tab", { name: "Strings" }).click();
+  },
+  "pictures give up their lowest bits and metadata, and sound shows its spectrogram": async (p) => {
+    await give(p, "lsb.png", readFileSync(new URL("./corpus/lsb.png", import.meta.url))); await heading(p).filter({ hasText: "lsb.png" }).waitFor(); await ready(p);
+    await finding(p, "Hidden in the lowest bits").getByRole("button", { name: "Open" }).click(); await heading(p).filter({ hasText: "Lowest bits (RGB)" }).waitFor();
+    await inspector(p).getByRole("tab", { name: "Strings" }).click(); await inspector(p).getByText(/flag\{lsb_in_the_low_bits\}/).first().waitFor();
+    await give(p, "exif.jpg", readFileSync(new URL("./corpus/exif.jpg", import.meta.url))); await heading(p).filter({ hasText: "exif.jpg" }).waitFor(); await ready(p);
+    await inspector(p).getByText("Kestrel Optics KO-7").waitFor(); await inspector(p).getByText("51.5000, -0.1275").waitFor();
+    await open(p, /Bells/); await inspector(p).getByRole("img", { name: /^Spectrogram, 0 to 11,025 Hz/ }).waitFor();
   },
   "a file opened after another starts at its own row width": async (p) => {
     const buf = Buffer.alloc(1500); for (let i = 0; i < 1500; i++) buf[i] = (i * 7919) % 251;

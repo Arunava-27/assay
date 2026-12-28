@@ -1,11 +1,13 @@
 import { guessXor, keyText } from "./decode";
 import { ZIP_KINDS } from "./formats/archive";
+import { findFlags } from "./ctf";
+import { decodeImage, lowBits, type Picture } from "./image";
 import { carve, falseStarts } from "./parse";
 import { article } from "./signatures";
 import { repeatedBlocks } from "./repeats";
 import { entropyBlocks, entropyOf, findPeriod, histogram, segment } from "./stats";
 import { hex, size } from "./units";
-import { BLOCK, KINDS, type Analysis, type Confidence, type Finding, type Module, type Part, type Region } from "./types";
+import { BLOCK, KINDS, type Analysis, type Channels, type Confidence, type Finding, type Module, type Part, type Region } from "./types";
 
 export const KIND_NAME: Record<(typeof KINDS)[number], string> = {
   padding: "Padding", text: "Text", encoded: "Base64 text", code: "Machine code", dense: "Compressed or encrypted", signal: "Image or audio", data: "Structured data",
@@ -57,6 +59,9 @@ function discover(b: Uint8Array, regions: Region[], parts: Part[], whole: boolea
     confidence: trust(p), method: "Signature and parser", evidence: p.check?.ok ? p.check.text : p.name === "gzip stream" ? GZIP : UNCHECKED, part: p.id,
   });
   beyond(b, parts, add);
+  for (const f of findFlags(b)) add({ title: `Flag: ${f.text.slice(0, 80)}`, detail: `At ${hex(f.at)}.`, start: f.at, end: f.at + f.text.length, action: { do: "none" }, confidence: "medium", method: "Flag pattern", evidence: "It has the shape CTF flags take: a name with flag or CTF in it, then text in braces." });
+  const pic = whole && /^(PNG|BMP) image$/.test(parts[0].name) ? parts[0] : undefined;
+  if (pic) hidden(b, pic, add);
   if (!parts.some((p) => p.start === 0)) for (const { name, reason } of falseStarts(b)) add({
     title: `Starts like ${article(name)}, but is not one`, detail: `The signature is there, but the structure after it does not parse (${reason}). The header may be damaged, or made to mislead.`,
     start: 0, end: Math.min(b.length, 64), action: { do: "none" }, confidence: "medium", method: "Signature and parser", evidence: `The first bytes match the ${name} signature, and the ${name} parser rejected what follows.`,
@@ -116,6 +121,26 @@ function beyond(b: Uint8Array, parts: Part[], add: (f: Omit<Finding, "id">) => v
   add({ title: `Data after the end of the ${head.name}`, detail: `${size(b.length - head.end)} follow its end at ${hex(head.end)}. Programs that open it stop at the end, so they never show these bytes.`,
     start: head.end, end: b.length, action: { do: "open" }, label: "Open", confidence: head.check?.ok ? "high" : "medium", method: "Parser",
     evidence: head.check?.ok ? `The structure ends exactly at ${hex(head.end)}. ${head.check.text}` : `The parser reached the end of the ${head.name} at ${hex(head.end)}, but could not verify it.`, part: head.id });
+}
+
+const MAGIC: [string, number[]][] = [["a ZIP archive", [0x50, 0x4b, 3, 4]], ["a PNG image", [0x89, 0x50, 0x4e, 0x47]], ["a gzip stream", [0x1f, 0x8b]], ["a JPEG image", [0xff, 0xd8, 0xff]], ["a PDF document", [0x25, 0x50, 0x44, 0x46]]];
+/** Reads the lowest bit of each colour value, as steganography tools hide data, and reports it only if what comes out
+ *  is a flag, a known file, or a run of readable text: the lowest bits of an ordinary picture are noise. */
+function hidden(b: Uint8Array, pic: Part, add: (f: Omit<Finding, "id">) => void) {
+  let img: Picture;
+  try { img = decodeImage(b); } catch { return; }
+  if (img.width * img.height > 16_000_000) return;
+  for (const channels of ["rgb", "bgr", "r", "g", "b", ...(img.channels === 4 ? ["rgba"] : [])] as Channels[]) {
+    const out = lowBits(img, channels), flag = findFlags(out.subarray(0, 4096), 1)[0], magic = MAGIC.find(([, m]) => m.every((x, i) => out[i] === x));
+    let run = 0;
+    while (run < out.length && run < 200 && ((out[run] >= 32 && out[run] < 127) || out[run] === 10)) run++;
+    if (!flag && !magic && run < 12) continue;
+    const said = flag ? flag.text : magic ? magic[0] : `“${String.fromCharCode(...out.subarray(0, Math.min(run, 80)))}”`;
+    add({ title: "Hidden in the lowest bits", detail: `Reading the lowest bit of each ${channels.toUpperCase()} value, row by row, gives ${said}.`, start: pic.start, end: pic.end,
+      action: { do: "chain", steps: [{ name: `Lowest bits (${channels.toUpperCase()})`, from: { op: "lsb", channels, start: 0, end: b.length } }] }, label: "Open",
+      confidence: flag || magic ? "high" : "medium", method: "Bit planes", evidence: flag ? "A flag appears in the extracted bits." : magic ? `The extracted bits start with the signature of ${magic[0]}.` : `The extracted bits start with ${run} readable characters; in an ordinary picture they are noise.` });
+    return;
+  }
 }
 
 function describe(regions: Region[], parts: Part[], n: number): string {
