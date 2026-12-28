@@ -1,0 +1,60 @@
+# Assay
+
+A microscope for files. Drop in any file and every byte becomes a particle you can rearrange, lasso, decode and listen to. Use it to find out what is inside firmware, malware samples, CTF files, unknown formats and damaged data.
+
+![The cube lens](docs/cube.png)
+
+## Run it
+
+Needs Node 20 or later and a browser with WebGL 2.
+
+```
+npm install
+npm start
+```
+
+Open http://127.0.0.1:4173. Files are read in the browser and never uploaded.
+
+## Try this first
+
+The app opens on a made-up firmware image with nine layers buried in it.
+
+1. Press **2**. The bytes fly from the map into the cube, where each kind of data has its own shape.
+2. Under Findings, press **Try the key** on "Hidden with a repeating key". Drag a key wheel and watch the bytes leave the text box, then press **Find key**.
+3. Press **View as rows** on "Likely a raw image".
+4. Press **Listen** on "WAV audio".
+5. Press **Decompress** on "gzip stream". It opens as a new layer with its own findings.
+
+## Lenses
+
+| Key | Lens | Good for |
+| --- | --- | --- |
+| 1 | Map: the file on a folded line, so neighbours stay together | Seeing what a file is made of |
+| 2 | Cube: each byte placed by its value and the next two | Telling code, text, sound and encryption apart |
+| 3 | Rows: bytes in reading order at any width | Finding raw images and record tables |
+| 4 | Trace: value against position | Audio, counters, padding |
+
+Hold Shift and drag to lasso bytes in any lens. Press `?` for all shortcuts, and `Ctrl+K` to find text, hex (`de ad ?? ef`), offsets and commands.
+
+## Tests
+
+```
+npm test            # analysis and layout
+npm start           # then, in another terminal:
+npm run test:e2e    # drives the app in Chrome; set CHROME if it is not at /usr/bin/google-chrome
+```
+
+## Code
+
+- `src/core`: analysis with no interface code. Material detection, format parsers, key recovery, layouts.
+- `src/gl`: the particle renderer. The shader and `core/layout.ts` compute the same positions, and a test checks they agree.
+- `src/ui`, `src/store.ts`: interface and state.
+- `scripts/make_specimens.py`: rebuilds the samples (needs Go, numpy and Pillow).
+
+## Limits
+
+- Files up to 64 MB. Above 4 million bytes the drawing samples evenly; analysis, search and the byte view still use every byte.
+- Material labels are statistical guesses. Machine code detection knows x86-64 and ARM64.
+- Key recovery handles repeating XOR keys up to 32 bytes over mostly plain text. It does not break real encryption.
+- Formats parsed: ELF, PE, PNG, JPEG, BMP, WAV, ZIP, gzip, SQLite, WebAssembly.
+- Marks and settings are remembered. Open files are not, so reopen them after a reload.
