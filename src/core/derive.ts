@@ -18,6 +18,8 @@ export function deriveSync(b: Uint8Array, d: Derivation, limit?: number): Uint8A
     case "rot": return rot(b.subarray(d.start, d.end), d.n);
     case "lsb": return lowBits(decodeImage(b.subarray(d.start, d.end)), d.channels);
     case "patch": return applyPatches(b, d.patches);
+    case "samples": { const sep = d.sep ?? [], n = d.ranges.reduce((t, [s0, e0]) => t + e0 - s0, 0) + sep.length * Math.max(0, d.ranges.length - 1), out = new Uint8Array(n); let at = 0; d.ranges.forEach(([s0, e0], i) => { if (i && sep.length) { out.set(sep, at); at += sep.length; } out.set(b.subarray(s0, e0), at); at += e0 - s0; }); return out; }
+    case "frame": throw new Error("A video frame is decoded by the browser's video player, so it cannot be rebuilt here. Open the video and save the frame again.");
   }
 }
 export const derive = async (b: Uint8Array, d: Derivation) => deriveSync(b, d);
@@ -37,9 +39,11 @@ export function explain(d: Derivation): string {
     }
     case "decode": return d.codec === "reverse" ? `reversing ${span}` : d.codec === "rot47" ? `ROT47 of ${span}` : `${d.codec} decoding of ${span}`;
     case "rot": return `ROT${d.n} of ${span}`;
+    case "samples": return `joining the ${d.ranges.length.toLocaleString("en")} samples of a media track`;
+    case "frame": return `saving the video frame at ${d.time.toFixed(2)} s as a picture`;
     case "patch": return `${d.patches.length} edit${d.patches.length === 1 ? "" : "s"}, the original left as it was`;
     case "lsb": return `reading the lowest bit of each ${d.channels.length > 1 ? d.channels.toUpperCase() : d.channels.toUpperCase() + " channel"} value of the picture in ${span}`;
   }
 }
 /** The short word shown beside a layer in the layer list. */
-export const verb = (d: Derivation) => (d.op === "cut" ? "Cut out" : d.op === "inflate" ? "Decompressed" : d.op === "base64" || d.op === "decode" || d.op === "rot" ? "Decoded" : d.op === "lsb" ? "Low bits" : d.op === "patch" ? "Edited" : d.treat === "xor" ? "Unlocked" : "Treated");
+export const verb = (d: Derivation) => (d.op === "cut" ? "Cut out" : d.op === "inflate" ? "Decompressed" : d.op === "base64" || d.op === "decode" || d.op === "rot" ? "Decoded" : d.op === "lsb" ? "Low bits" : d.op === "patch" ? "Edited" : d.op === "samples" ? "Track" : d.op === "frame" ? "Frame" : d.treat === "xor" ? "Unlocked" : "Treated");

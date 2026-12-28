@@ -15,6 +15,8 @@ export type Derivation = { start: number; end: number } & (
   | { op: "decode"; codec: Codec }
   | { op: "rot"; n: number }
   | { op: "lsb"; channels: Channels } /* the lowest bit of each colour value of the image in start..end */
+  | { op: "samples"; ranges: [number, number][]; sep?: number[] } /* a media track's samples, joined in order */
+  | { op: "frame"; time: number } /* a video frame decoded by the browser, saved as PNG */
   | { op: "patch"; patches: { at: number; before: number[]; after: number[]; why?: string }[] } /* edits, applied in order to a copy */
 );
 export type Codec = "base64" | "base32" | "base85" | "hex" | "binary" | "url" | "rot47" | "reverse";

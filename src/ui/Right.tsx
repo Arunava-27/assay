@@ -13,7 +13,7 @@ import { spectrogram, wavSamples } from "../core/spectrum";
 import { bruteXor, cribXor } from "../core/ctf";
 import { entropyOf, histogram } from "../core/stats";
 import { CLASS_COLOR } from "../palette";
-import { SPACES, activate, addMark, compareWith, editBytes, openNested, redoEdit, repairChecksums, replaceScope, savePatch, undoEdit, reveal, decodeScope, saveRecipe, solveScope, cut, decode64, decompress, peel, save, scope, say, select, step, useCurrent, useStore, type Tab } from "../store";
+import { SPACES, activate, addMark, compareWith, open as openLayer, editBytes, openNested, redoEdit, repairChecksums, replaceScope, savePatch, undoEdit, reveal, decodeScope, saveRecipe, solveScope, cut, decode64, decompress, peel, save, scope, say, select, step, useCurrent, useStore, type Tab } from "../store";
 import { IconBtn, Tabs } from "./bits";
 
 const set = useStore.setState;
@@ -57,6 +57,7 @@ export function Right() {
         <Histogram h={read.h} total={read.n} />
         <p className="mt-1.5 text-[12px]">{say8(read.e)}</p>
         <Picture />
+        <Video />
         <Spectrogram />
         {fields.length > 0 && <dl className="mt-2.5 grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5 border-t border-line pt-2.5 text-[12px]">{fields.map((f) => <div key={f.name} className="contents"><dt className="text-mute">{f.name}</dt><dd className="truncate text-right text-bone">{f.at !== undefined ? <button className="underline decoration-edge underline-offset-3 hover:decoration-bone" onClick={() => select(f.at!, f.at! + (f.size ?? 1), f.name, true)}>{f.value}</button> : f.value}</dd></div>)}</dl>}
         <Edits />
@@ -146,7 +147,16 @@ function SelectionHashes({ start, end }: { start: number; end: number }) {
 function Spectrogram() {
   const spec = useCurrent()!, sel = useStore((s) => s.selection), ref = useRef<HTMLCanvasElement>(null);
   const wav = spec.analysis?.parts.find((p) => p.name === "WAV audio" && (sel ? p.start === sel.start && p.end === sel.end : p.start === 0 && spec.analysis!.parts.length === 1));
-  const g = useMemo(() => { if (!wav) return null; const w = wavSamples(spec.bytes, wav); return w && w.samples.length >= 1024 ? { ...spectrogram(w.samples, w.rate, 512, 480), seconds: w.samples.length / w.rate } : null; }, [spec, wav]);
+  const movie = spec.analysis?.parts.find((p) => MOVIE.test(p.name) && p.fields?.some((f) => f.value.startsWith("Audio")) && (sel ? p.start === sel.start && p.end === sel.end : p.start === 0));
+  const [g, setG] = useState<(ReturnType<typeof spectrogram> & { seconds: number }) | null>(null);
+  useEffect(() => {
+    let live = true;
+    setG(null);
+    if (wav) { const w = wavSamples(spec.bytes, wav); if (w && w.samples.length >= 1024) setG({ ...spectrogram(w.samples, w.rate, 512, 480), seconds: w.samples.length / w.rate }); }
+    // A video's audio track is compressed, so the browser decodes it.
+    else if (movie) new OfflineAudioContext(1, 1, 44100).decodeAudioData(spec.bytes.slice(movie.start, movie.end).buffer).then((ab) => { const s0 = ab.getChannelData(0); if (live && s0.length >= 1024) setG({ ...spectrogram(s0, ab.sampleRate, 512, 480), seconds: ab.duration }); }, () => {});
+    return () => { live = false; };
+  }, [spec, wav, movie]);
   useEffect(() => {
     const el = ref.current;
     if (!el || !g) return;
@@ -159,6 +169,24 @@ function Spectrogram() {
     c.putImageData(img, 0, 0);
   }, [g]);
   return g ? <canvas ref={ref} role="img" aria-label={`Spectrogram, 0 to ${g.maxHz.toLocaleString("en")} Hz, ${g.seconds.toFixed(1)} seconds`} className="mt-3 block h-28 w-full rounded-[3px] border border-line [image-rendering:pixelated]" /> : null;
+}
+
+const MOVIE = /^(MP4 video|QuickTime movie|3GP video|WebM video|Matroska video)$/;
+/** A video, played by the browser. A frame saved from it becomes a PNG layer, open to every picture check. */
+function Video() {
+  const spec = useCurrent()!, sel = useStore((s) => s.selection), ref = useRef<HTMLVideoElement>(null), [url, setUrl] = useState<string | null>(null);
+  const part = spec.analysis?.parts.find((p) => MOVIE.test(p.name) && p.fields?.some((f) => f.value.startsWith("Video")) && (sel ? p.start === sel.start && p.end === sel.end : p.start === 0));
+  useEffect(() => { if (!part) return setUrl(null); const u = URL.createObjectURL(new Blob([spec.bytes.slice(part.start, part.end) as BlobPart], { type: /WebM|Matroska/.test(part.name) ? "video/webm" : "video/mp4" })); setUrl(u); return () => URL.revokeObjectURL(u); }, [spec, part]);
+  const save = () => {
+    const v = ref.current!;
+    if (!v.videoWidth) return say("The video has not shown a frame yet. Play or seek it first.", true);
+    const c = document.createElement("canvas");
+    c.width = v.videoWidth; c.height = v.videoHeight; c.getContext("2d")!.drawImage(v, 0, 0);
+    const t = v.currentTime;
+    c.toBlob((blob) => { if (blob) void blob.arrayBuffer().then((buf) => openLayer(`${spec.name} at ${t.toFixed(2)} s.png`, new Uint8Array(buf), spec.id, { op: "frame", time: t, start: 0, end: spec.bytes.length })); }, "image/png");
+  };
+  return url ? <div className="mt-3"><video ref={ref} src={url} controls muted preload="auto" aria-label="Video" className="max-h-44 w-full rounded-[3px] border border-line bg-black" onError={() => setUrl(null)} />
+    <button className="btn mt-1.5 !h-6 !px-2 text-[11.5px]" onClick={save}>Save this frame as a layer</button></div> : null;
 }
 
 /** Images the browser can decode are shown as they are meant to look. */

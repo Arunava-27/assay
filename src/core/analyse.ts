@@ -66,6 +66,9 @@ function discover(b: Uint8Array, regions: Region[], parts: Part[], whole: boolea
     confidence: trust(p), method: "Signature and parser", evidence: p.check?.ok ? p.check.text : p.name === "gzip stream" ? GZIP : UNCHECKED, part: p.id,
   });
   beyond(b, parts, add);
+  // Free space that is not empty: players skip it, which is why data gets hidden there.
+  const free = (ps: Part[] | undefined) => { for (const p of ps ?? []) { if ((p.name === "free" || p.name === "skip") && p.note === "holds data" && p.extract) { const t = new TextDecoder("latin1").decode(b.subarray(p.extract.start, Math.min(p.extract.end, p.extract.start + 120))).replace(/[^\x20-\x7e]/g, "·"); add({ title: "Data in a free box", detail: `${size(p.extract.end - p.extract.start)} at ${hex(p.extract.start)}: “${t}”`, start: p.extract.start, end: p.extract.end, action: { do: "open" }, label: "Open", confidence: "high", method: "Parser", evidence: "A free box is padding that players skip, so it should hold nothing; this one holds bytes that are not zero.", part: p.id }); } free(p.children); } };
+  free(parts);
   for (const f of findFlags(b)) add({ title: `Flag: ${f.text.slice(0, 80)}`, detail: `At ${hex(f.at)}.`, start: f.at, end: f.at + f.text.length, action: { do: "none" }, confidence: "medium", method: "Flag pattern", evidence: "It has the shape CTF flags take: a name with flag or CTF in it, then text in braces." });
   const pic = whole && /^(PNG|BMP) image$/.test(parts[0].name) ? parts[0] : undefined;
   if (pic) hidden(b, pic, add);

@@ -308,6 +308,21 @@ const tests = {
     const [j] = await Promise.all([p.waitForEvent("download"), p.keyboard.press("Enter")]), json = JSON.parse(readFileSync(await j.path(), "utf8"));
     assert.equal(json.file.format, "Windows executable"); assert.ok(json.findings.some((f) => f.title === "May inject code into other processes"));
   },
+  "a CTF video: tracks, the subtitle text, the free box, frames and the audio spectrogram": async (p) => {
+    await give(p, "ctf.mp4", readFileSync(new URL("./corpus/ctf.mp4", import.meta.url))); await heading(p).filter({ hasText: "ctf.mp4" }).waitFor(); await ready(p);
+    await finding(p, "Data in a free box").getByText(/flag\{free_box_after_the_media\}/).waitFor();
+    await inspector(p).getByText("flag{metadata_comment}").waitFor(); await inspector(p).getByText(/^Subtitles, tx3g/).waitFor();
+    await inspector(p).getByRole("img", { name: /^Spectrogram, 0 to 22,050 Hz/ }).waitFor({ timeout: 15000 });
+    const video = inspector(p).getByLabel("Video");
+    await p.waitForFunction(() => document.querySelector("video[aria-label=Video]")?.readyState >= 2, null, { timeout: 15000 });
+    await video.evaluate((v) => { v.currentTime = 1.5; return new Promise((r) => v.addEventListener("seeked", r, { once: true })); });
+    await inspector(p).getByRole("button", { name: "Save this frame as a layer" }).click();
+    await heading(p).filter({ hasText: /^ctf\.mp4 at 1\.50 s\.png$/ }).waitFor(); await ready(p);
+    assert.match(await inspector(p).locator("p.mono").first().textContent(), /^PNG image$/);
+    await p.getByRole("navigation", { name: "Layers" }).getByRole("button", { name: "ctf.mp4", exact: true }).click();
+    await tabTo(p, "Structure"); await p.getByRole("complementary", { name: "Findings and structure" }).getByRole("button", { name: "Open Track 3 (subtitles)" }).click();
+    await heading(p).filter({ hasText: "Track 3 (subtitles)" }).waitFor(); await tabTo(p, "Strings"); await inspector(p).getByText(/flag\{subtitle_track\}/).first().waitFor();
+  },
   "a file opened after another starts at its own row width": async (p) => {
     const buf = Buffer.alloc(1500); for (let i = 0; i < 1500; i++) buf[i] = (i * 7919) % 251;
     await give(p, "small.bin", buf); await heading(p).filter({ hasText: "small.bin" }).waitFor(); await ready(p);

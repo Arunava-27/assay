@@ -198,30 +198,67 @@ export function flac(b: Uint8Array, o: number, limit: number): Part {
 }
 
 const BRAND: Record<string, string> = { "qt  ": "QuickTime movie", "M4A ": "MPEG-4 audio", heic: "HEIF image", heix: "HEIF image", mif1: "HEIF image", avif: "AVIF image", "3gp4": "3GP video", "3gp5": "3GP video" };
+const CONTAINERS = new Set(["moov", "trak", "mdia", "minf", "stbl", "dinf", "edts", "udta", "mvex", "moof", "traf", "sinf", "schi", "meta", "ilst"]);
+const KIND: Record<string, string> = { vide: "video", soun: "audio", text: "subtitles", sbtl: "subtitles", subt: "subtitles", hint: "hint", meta: "metadata" };
+const BOX_NOTE: Record<string, string> = { ftyp: "file type", moov: "movie header", mdat: "media data", free: "free space", skip: "free space", mvhd: "movie times", tkhd: "track header", mdhd: "media times", hdlr: "handler", stsd: "sample formats", stsz: "sample sizes", stco: "chunk offsets", co64: "chunk offsets", stsc: "samples per chunk", stts: "sample times", udta: "user data", ilst: "metadata list" };
+const META: Record<string, string> = { "\xa9nam": "Title", "\xa9cmt": "Comment", "\xa9too": "Encoder", "\xa9ART": "Artist", "\xa9day": "Date", desc: "Description", "\xa9des": "Description", "\xa9alb": "Album" };
+/** MP4 and QuickTime: a tree of boxes. Tracks are found by their headers and sample tables, so each can be extracted; a subtitle
+ *  track as its text. Free boxes that hold anything but zeros are marked, because players skip them. */
 export function mp4(b: Uint8Array, o: number): Part {
-  const r = reader(b, false), first = r.u32(o), brand = r.s(o + 8, 4), kids: Part[] = [];
+  const r = reader(b, false), first = r.u32(o), brand = r.s(o + 8, 4), fields: Field[] = [], meta: Field[] = [];
   if (first < 16 || first > 512) throw new RangeError("bad ftyp");
-  let p = o, cut = false, duration = "";
-  while (p + 8 <= b.length) {
-    let len = r.u32(p), head = 8;
-    const type = r.s(p + 4, 4);
-    if (!/^[A-Za-z0-9 ©_-]{4}$/.test(type)) break;
-    if (len === 1) { len = r.u64(p + 8); head = 16; } else if (len === 0) len = b.length - p;
-    if (len < head) break;
-    if (p + len > b.length) { kids.push(part(type, p, b.length, { note: "cut short" })); cut = true; p = b.length; break; }
-    if (type === "moov") for (let q = p + head; q + 8 <= p + len;) {
-      const n = r.u32(q);
-      if (n < 8) break;
-      if (r.s(q + 4, 4) === "mvhd") { const v1 = b[q + 8] === 1, scale = r.u32(q + (v1 ? 28 : 20)), d = v1 ? r.u64(q + 32) : r.u32(q + 24); if (scale) duration = `${(d / scale).toFixed(1)} s`; }
-      q += n;
+  let cut = false, duration = "", tracks = 0;
+  const walk = (from: number, to: number, depth: number): [Part[], number] => {
+    const out: Part[] = [];
+    let p = from;
+    while (p + 8 <= to) {
+      let len = r.u32(p), head = 8;
+      const type = r.s(p + 4, 4);
+      if (!/^[A-Za-z0-9 \xa9_-]{4}$/.test(type)) break;
+      if (len === 1) { len = r.u64(p + 8); head = 16; } else if (len === 0) len = to - p;
+      if (len < head) break;
+      if (p + len > to) { if (!depth) { out.push(part(type, p, b.length, { note: "cut short" })); cut = true; p = b.length; } break; }
+      const inner = p + head + (type === "meta" && r.u32(p + head + 4) !== 0x68646c72 ? 4 : 0), kids = depth < 8 && CONTAINERS.has(type) ? walk(inner, p + len, depth + 1)[0] : undefined;
+      const box = part(type, p, p + len, { note: BOX_NOTE[type], children: kids });
+      if (type === "mvhd") { const v1 = b[p + 8] === 1, scale = r.u32(p + (v1 ? 28 : 20)), d = v1 ? r.u64(p + 32) : r.u32(p + 24); if (scale) duration = `${(d / scale).toFixed(1)} s`; }
+      if ((type === "free" || type === "skip") && b.subarray(p + head, p + len).some((x) => x)) Object.assign(box, { note: "holds data", extract: { op: "cut", start: p + head, end: p + len } });
+      if (depth && META[type]) { const d = kids?.find((k) => k.name === "data") ?? (b[p + 8 + 4] !== undefined && r.s(p + 12, 4) === "data" ? part("data", p + 8, p + len) : undefined); if (d) meta.push({ name: META[type], value: new TextDecoder().decode(b.subarray(d.start + 16, d.end)).replace(/\0+$/, "").slice(0, 300), at: d.start + 16, size: d.end - d.start - 16 }); }
+      if (type === "trak") track(box);
+      out.push(box);
+      p += len;
+      if (out.length > 4000) break;
     }
-    kids.push(part(type, p, p + len, { note: ({ ftyp: "file type", moov: "movie header", mdat: "media data", free: "free space" } as Record<string, string>)[type] }));
-    p += len;
-    if (kids.length > 2000) break;
-  }
+    return [out, p];
+  };
+  /** Reads a track's kind, codec, size and samples, and makes it extractable: its samples, joined, or for subtitles their text. */
+  const track = (t: Part) => {
+    const find = (ps: Part[] | undefined, path: string[]): Part | undefined => { const x = ps?.find((k) => k.name === path[0]); return path.length > 1 ? find(x?.children, path.slice(1)) : x; };
+    const hdlr = find(t.children, ["mdia", "hdlr"]), mdhd = find(t.children, ["mdia", "mdhd"]), stbl = find(t.children, ["mdia", "minf", "stbl"]), stsd = find(stbl?.children, ["stsd"]), tkhd = find(t.children, ["tkhd"]);
+    const kind = hdlr ? KIND[r.s(hdlr.start + 16, 4)] ?? r.s(hdlr.start + 16, 4) : "track", codec = stsd ? r.s(stsd.start + 20, 4) : "?", n = ++tracks, bits = [`${kind[0].toUpperCase()}${kind.slice(1)}`, codec.trim()];
+    if (kind === "video" && tkhd) bits.push(`${r.u32(tkhd.end - 8) >>> 16} × ${r.u32(tkhd.end - 4) >>> 16}`);
+    if (kind === "audio" && stsd) bits.push(`${count(r.u32(stsd.start + 48) >>> 16)} Hz`);
+    if (mdhd) { const v1 = b[mdhd.start + 8] === 1, scale = r.u32(mdhd.start + (v1 ? 28 : 20)), d = v1 ? r.u64(mdhd.start + 32) : r.u32(mdhd.start + 24); if (scale) bits.push(`${(d / scale).toFixed(1)} s`); }
+    // Samples: sizes from stsz, chunk offsets from stco or co64, and how many samples each chunk holds from stsc.
+    const stsz = find(stbl?.children, ["stsz"]), stco = find(stbl?.children, ["stco"]) ?? find(stbl?.children, ["co64"]), stsc = find(stbl?.children, ["stsc"]), ranges: [number, number][] = [];
+    if (stsz && stco && stsc) {
+      const fixed = r.u32(stsz.start + 12), count_ = Math.min(r.u32(stsz.start + 16), 200_000), wide = stco.name === "co64", chunks = Math.min(r.u32(stco.start + 12), 200_000), runs = Math.min(r.u32(stsc.start + 12), 200_000);
+      let sample = 0;
+      for (let k = 0; k < runs && sample < count_; k++) {
+        const e = stsc.start + 16 + k * 12, firstChunk = r.u32(e), per = r.u32(e + 4), until = k + 1 < runs ? r.u32(e + 12) : chunks + 1;
+        for (let c = firstChunk; c < until && sample < count_; c++) {
+          let at = o + (wide ? r.u64(stco.start + 16 + (c - 1) * 8) : r.u32(stco.start + 16 + (c - 1) * 4));
+          for (let s0 = 0; s0 < per && sample < count_; s0++, sample++) { const size = fixed || r.u32(stsz.start + 20 + sample * 4); if (at + size <= b.length) ranges.push([at, at + size]); at += size; }
+        }
+      }
+    }
+    const text = kind === "subtitles" && codec === "tx3g", spans = text ? ranges.filter(([s0, e0]) => e0 - s0 >= 2).map(([s0]) => [s0 + 2, s0 + 2 + r.u16(s0)] as [number, number]).filter(([s0, e0]) => e0 > s0) : ranges;
+    Object.assign(t, { name: `Track ${n} (${kind})`, note: `trak box, ${ranges.length} samples`, ...(spans.length ? { extract: { op: "samples", ranges: spans, sep: text ? [10] : undefined, start: spans[0][0], end: spans.at(-1)![1] }, leaf: !text } : {}) });
+    fields.push({ name: `Track ${n}`, value: bits.join(", "), at: t.start, size: t.end - t.start });
+  };
+  const [kids, p] = walk(o, b.length, 0);
   if (kids[0]?.name !== "ftyp") throw new RangeError("no ftyp");
   const check: Check | undefined = cut ? { ok: false, text: "It is cut short: the last box runs past the end of the bytes." } : p === b.length ? { ok: true, text: "The box sizes add up to the end of the file." } : undefined;
-  return part(BRAND[brand] ?? "MP4 video", o, p, { check, children: kids, fields: [{ name: "Brand", value: brand.trim(), at: o + 8, size: 4 }, ...(duration ? [{ name: "Duration", value: duration }] : [])] });
+  return part(BRAND[brand] ?? "MP4 video", o, p, { check, children: kids, fields: [{ name: "Brand", value: brand.trim(), at: o + 8, size: 4 }, ...(duration ? [{ name: "Duration", value: duration }] : []), ...fields, ...meta] });
 }
 
 /** Matroska and WebM are EBML: every element is an ID and a size, both variable-length integers. */

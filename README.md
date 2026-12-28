@@ -60,6 +60,14 @@ The app opens on a made-up firmware image with nine layers buried in it.
 - A file whose name promises one format but whose bytes are another (a `.jpg` that is a PNG, an `.exe` that is a GIF) is reported, and so is a strong signature at the start of a file with no valid structure behind it. The name is compared with the content, never used to decide what it is.
 - Repeated 16-byte blocks among random-looking bytes are reported: the trace a block cipher leaves in ECB mode. **Show copies** selects them, and N steps through them.
 
+## Video and audio
+
+- MP4, QuickTime and 3GP files show their whole box tree, every track (video, audio, subtitles) with its codec, size and length, and metadata such as title and comment.
+- A subtitle track opens as its text, and any track can be extracted as its samples, from Structure.
+- A free box that holds anything but zeros is reported: players skip free space, which is why data gets hidden there.
+- The inspector plays the video with the browser's own decoder. **Save this frame as a layer** turns the frame on screen into a PNG layer, open to the lowest-bit check and every other picture tool. The spectrogram shows a video's audio track as well as WAV files.
+- `scripts/make_video.sh` rebuilds the test video with ffmpeg in Docker.
+
 ## Malware analysis (static)
 
 Assay never runs a file. Everything below is read from the bytes.
