@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { createCipheriv, createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { unzipSync } from "fflate";
 import { chromium } from "playwright-core";
 const URL_ = process.env.ASSAY_URL ?? "http://127.0.0.1:4173/";
 const b = await chromium.launch({ executablePath: process.env.CHROME ?? "/usr/bin/google-chrome", args: ["--enable-gpu", "--use-angle=gl", "--ignore-gpu-blocklist", "--autoplay-policy=no-user-gesture-required"] });
@@ -63,8 +64,8 @@ const tests = {
     const buf = Buffer.alloc(1500); for (let i = 0; i < 1500; i++) buf[i] = 60 + ((i * 7919) % 97); buf[777] = 255;
     await p.keyboard.press("Control+o"); await p.getByTestId("file").setInputFiles({ name: "probe.bin", mimeType: "application/octet-stream", buffer: buf });
     await ready(p); await settled(p);
-    for (const lens of ["map", "rows", "trace", "cube"]) {
-      await p.keyboard.press({ map: "1", cube: "2", rows: "3", trace: "4" }[lens]); await settled(p); await p.waitForTimeout(1100);
+    for (const lens of ["map", "rows", "trace", "cube", "entropy"]) {
+      await p.keyboard.press({ map: "1", cube: "2", rows: "3", trace: "4", entropy: "5" }[lens]); await settled(p); await p.waitForTimeout(1100);
       const off = await p.evaluate(() => {
         const s = window.__scope, g = s.gl; s.setColor("value", 0, false); s.setSelection({ start: 777, end: 778 }); s.dim = 1; s.boost = 9; s.draw();
         const W = s.canvas.width, H = s.canvas.height, px = new Float32Array(W * H * 4); g.bindFramebuffer(g.FRAMEBUFFER, s.fbo); g.readPixels(0, 0, W, H, g.RGBA, g.FLOAT, px); g.bindFramebuffer(g.FRAMEBUFFER, null);
@@ -156,6 +157,29 @@ const tests = {
     await left.getByRole("button", { name: "Open gzip stream" }).click(); await heading(p).filter({ hasText: "gzip stream" }).waitFor();
     assert.deepEqual(await p.getByRole("navigation", { name: "Layers" }).getByRole("button").allTextContents(), ["nested.zip", "bundle.tar", "inner.txt.gz", "gzip stream"]);
     await inspector(p).getByRole("tab", { name: "Strings" }).click(); await inspector(p).getByText(/flag\{tar_then_gzip\}/).first().waitFor();
+  },
+  "the entropy lens plots randomness against position": async (p) => {
+    await p.keyboard.press("5"); await settled(p); await p.waitForTimeout(400);
+    assert.equal(await p.getByRole("radio", { name: "Entropy" }).getAttribute("aria-checked"), "true");
+    const [high, low] = await p.evaluate(() => [window.__scope.at(0x30000)[1], window.__scope.at(0x10)[1]]); // compressed rootfs, then the zeroed header
+    assert.ok(high < low - 100, `compressed bytes plot higher: ${high} vs ${low}`);
+    await finding(p, "gzip stream").locator("button").first().click(); await heading(p).filter({ hasText: "gzip stream" }).waitFor(); await settled(p);
+    await p.waitForTimeout(900); // the camera keeps the whole height in view here, so framing pans to centre the selection
+    const [a, z] = await p.evaluate(() => [window.__scope.at(0x20000)[0], window.__scope.at(0x6e000)[0]]), box = await p.locator("canvas").first().boundingBox();
+    assert.ok(a > 0 && z < box.width && Math.abs((a + z) / 2 - box.width / 2) < box.width * 0.05, `the selection is centred and whole: ${a} to ${z} of ${box.width}`);
+  },
+  "embedded files export as a verified bundle": async (p) => {
+    await p.getByRole("complementary", { name: "Findings and structure" }).getByRole("tab", { name: "Structure" }).click();
+    const [d] = await Promise.all([p.waitForEvent("download"), p.getByRole("button", { name: "Export carved files" }).click()]);
+    assert.equal(d.suggestedFilename(), "kestrel-fw.bin.carved.zip");
+    const z = unzipSync(readFileSync(await d.path())), m = JSON.parse(new TextDecoder().decode(z["manifest.json"]));
+    assert.deepEqual(m.files.filter((f) => f.kind === "carved").map((f) => f.format), ["gzip stream", "WAV audio", "PNG image"]);
+    for (const f of m.files) { assert.equal(createHash("sha256").update(z[f.path]).digest("hex"), f.sha256); assert.ok(f.verified, f.path); }
+    await p.getByRole("status").filter({ hasText: /all verified/ }).waitFor();
+  },
+  "a file named for one format but holding another is called out": async (p) => {
+    await give(p, "holiday.jpg", readFileSync(new URL("./corpus/appended.png", import.meta.url))); await heading(p).filter({ hasText: "holiday.jpg" }).waitFor(); await ready(p);
+    await finding(p, "Named .jpg, but it is a PNG image").waitFor();
   },
   "a file opened after another starts at its own row width": async (p) => {
     const buf = Buffer.alloc(1500); for (let i = 0; i < 1500; i++) buf[i] = (i * 7919) % 251;

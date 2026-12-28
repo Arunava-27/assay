@@ -20,7 +20,8 @@ export function explore(b: Uint8Array, a: Analysis, limits: Partial<Limits> = {}
     const found: Part[] = [], visit = (p: Part) => { if (p.extract && !p.leaf) found.push(p); p.children?.forEach(visit); };
     an.parts.forEach(visit);
     return found.map((p) => {
-      const node: Nested = { name: p.name, from: p.extract!, size: 0, format: "", findings: 0, sha256: "", children: [] };
+      // A gzip stream that records its original file name is better known by that name.
+      const node: Nested = { name: p.name === "gzip stream" && p.note ? p.note : p.name, from: p.extract!, size: 0, format: "", findings: 0, sha256: "", children: [] };
       const stop = depth > L.depth ? `the depth limit is ${L.depth} level${L.depth === 1 ? "" : "s"}` : opened >= L.nodes ? `the limit of ${L.nodes} objects was reached`
         : performance.now() - t0 > L.millis ? `the time limit of ${L.millis / 1000} s was reached` : "";
       if (stop) return { ...node, skipped: `Not opened: ${stop}.` };

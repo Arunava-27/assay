@@ -19,5 +19,6 @@ export const part = (name: string, start: number, end: number, extra: Partial<Pa
 
 /** One format: its signature, where the signature sits from the start of the structure, and the parser that must accept it. */
 /** start: the format is only trusted at the start of a file (its signature is too common to look for anywhere else). */
-export interface Format { magic: number[]; at?: number; start?: boolean; run: (b: Uint8Array, o: number, limit: number) => Part }
+/** name: what a file with this signature claims to be, for messages when the parser rejects it. */
+export interface Format { name: string; magic: number[]; at?: number; start?: boolean; run: (b: Uint8Array, o: number, limit: number) => Part }
 export const ch = (s: string) => [...s].map((c) => c.charCodeAt(0));

@@ -1,6 +1,7 @@
 import { guessXor, keyText } from "./decode";
 import { ZIP_KINDS } from "./formats/archive";
-import { carve } from "./parse";
+import { carve, falseStarts } from "./parse";
+import { article } from "./signatures";
 import { repeatedBlocks } from "./repeats";
 import { entropyBlocks, entropyOf, findPeriod, histogram, segment } from "./stats";
 import { hex, size } from "./units";
@@ -56,6 +57,10 @@ function discover(b: Uint8Array, regions: Region[], parts: Part[], whole: boolea
     confidence: trust(p), method: "Signature and parser", evidence: p.check?.ok ? p.check.text : p.name === "gzip stream" ? GZIP : UNCHECKED, part: p.id,
   });
   beyond(b, parts, add);
+  if (!parts.some((p) => p.start === 0)) for (const { name, reason } of falseStarts(b)) add({
+    title: `Starts like ${article(name)}, but is not one`, detail: `The signature is there, but the structure after it does not parse (${reason}). The header may be damaged, or made to mislead.`,
+    start: 0, end: Math.min(b.length, 64), action: { do: "none" }, confidence: "medium", method: "Signature and parser", evidence: `The first bytes match the ${name} signature, and the ${name} parser rejected what follows.`,
+  });
   for (const r of regions) {
     if (r.end - r.start < 768) continue;
     const owner = inside(r);

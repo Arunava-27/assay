@@ -2,7 +2,7 @@ export const POINTS_VS = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2D;
 layout(location=0) in uint bm2; layout(location=1) in uint bm1; layout(location=2) in uint b0; layout(location=3) in uint b1; layout(location=4) in uint b2;
 layout(location=5) in uint aSel; layout(location=6) in uvec2 aXY;
-uniform mat4 uMvp; uniform vec4 uFrom, uTo; uniform float uT, uBirth, uPx, uDim, uBoost, uFocusOn, uAdd, uDpr;
+uniform mat4 uMvp; uniform vec4 uFrom, uTo; uniform float uFromE, uToE; /* the fifth lens, entropy */ uniform float uT, uBirth, uPx, uDim, uBoost, uFocusOn, uAdd, uDpr;
 uniform int uN, uStride, uMode, uOp, uKey[32], uKeyLen, uPhase, uBgr;
 uniform ivec2 uTreat; uniform vec2 uFocus; uniform float uPlay, uPlayLen;
 uniform vec4 uMap; /* mw mh k */ uniform ivec4 uRows; /* width per gap lead */ uniform vec3 uRowsK; /* rw k sx */ uniform float uAspect;
@@ -30,15 +30,17 @@ void main(){
   vec3 h=vec3(hash(uid),hash(uid+71993u),hash(uid*3u+5u));
   vec3 pc=((vec3(float(v),float(v1),float(v2))+h)/128.0-1.0)*CUBE;
   vec3 pt=vec3((f*2.0-1.0)*uAspect,((float(v)+h.x)/128.0-1.0)*TRY,0.0);
+  int blk=at/64; vec2 e=texelFetch(uBlocks,ivec2(blk&2047,blk>>11),0).rg;
+  vec3 pe=vec3((f*2.0-1.0)*uAspect,(e.r*2.0-1.0)*TRY,0.0); /* layout.ts place("entropy") */
   float t=clamp(uT*1.55-f*0.4-h.y*0.15,0.0,1.0); t=t*t*t*(t*(t*6.0-15.0)+10.0);
-  vec4 w=mix(uFrom,uTo,t);
-  vec3 p=pm*w.x+pc*w.y+pr*w.z+pt*w.w;
+  vec4 w=mix(uFrom,uTo,t); float we=mix(uFromE,uToE,t);
+  vec3 p=pm*w.x+pc*w.y+pr*w.z+pt*w.w+pe*we;
   float arc=t*(1.0-t)*4.0; p.z+=arc*(h.z-0.35)*0.55; p.xy+=arc*(h.xy-0.5)*0.12;
   float born=clamp((uBirth*1.35-f)/0.35,0.0,1.0); born=1.0-pow(1.0-born,3.0);
   p+=(h-0.5)*vec3(0.5,0.5,1.6)*(1.0-born);
   gl_Position=uMvp*vec4(p,1.0);
-  float cell=uMap.z*w.x+uRowsK.y*w.z+0.0042*(w.y+w.w);
-  int blk=at/64; vec2 e=texelFetch(uBlocks,ivec2(blk&2047,blk>>11),0).rg; int kind=int(e.g*255.0+0.5);
+  float cell=uMap.z*w.x+uRowsK.y*w.z+0.0042*(w.y+w.w+we);
+  int kind=int(e.g*255.0+0.5);
   bool treated=uOp!=0&&at>=uTreat.x&&at<uTreat.y;
   vec3 col;
   if(uMode==1||(treated&&uMode==0)) { int k=klass(v); col=uClass[k]*(k==0?1.0:0.62+0.5*val); }
@@ -52,7 +54,7 @@ void main(){
   col=mix(col,mix(col*0.22,col*1.15+0.03,inF),uFocusOn);
   float play=0.0; if(uPlay>=0.0&&float(at)<=uPlay) play=exp(-(uPlay-float(at))/uPlayLen);
   col=mix(col,vec3(1.0,0.97,0.9)*(1.0+uAdd*8.0),play*0.92);
-  vC=col*born; vRound=w.y+w.w;
+  vC=col*born; vRound=w.y+w.w+we;
   gl_PointSize=max(max(1.0,mix(1.0,1.35,uAdd)*uDpr*uAdd),cell*uPx/gl_Position.w+0.6*(1.0-uAdd))*(1.0+play*1.5*uAdd);
   if(born<=0.0) gl_Position=vec4(2.0,2.0,2.0,1.0);
 }`;

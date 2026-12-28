@@ -33,6 +33,7 @@ The app opens on a made-up firmware image with nine layers buried in it.
 | 2 | Cube: each byte placed by its value and the next two | Telling code, text, sound and encryption apart |
 | 3 | Rows: bytes in reading order at any width | Finding raw images and record tables |
 | 4 | Trace: value against position | Audio, counters, padding |
+| 5 | Entropy: randomness against position | Finding compressed and encrypted parts, and where they start and stop |
 
 ## Inspector
 
@@ -42,6 +43,8 @@ The app opens on a made-up firmware image with nine layers buried in it.
 - In ELF and PE programs, `Ctrl+K` with an address such as `0x401000` goes to the file offset that holds it, through the section table or, if that is stripped, the load segments. `+0x100` and `-16` move from the cursor.
 - Objects inside a file (archive members, compressed streams, PDF streams, firmware payloads) are opened and analysed in the background, up to 3 levels deep, 128 MB in all and 4 seconds. They are listed under **Inside** in Structure, and **Open** makes every layer on the way. A limit that stops the search is shown on the object it stopped.
 - Data after a file's end (a PNG with bytes after IEND, a program's overlay) and files that are two formats at once (a GIF that is also a ZIP, a JPEG with a PDF inside its first 1,024 bytes) are reported.
+- **Export carved files** (Structure, or `Ctrl+K`) saves every embedded file and every object found inside as one ZIP, with a manifest in JSON and Markdown. Each carved file is read again on its own to confirm it is a complete file of its format, and each extracted object is extracted again to confirm the same SHA-256. The manifest says which passed.
+- A file whose name promises one format but whose bytes are another (a `.jpg` that is a PNG, an `.exe` that is a GIF) is reported, and so is a strong signature at the start of a file with no valid structure behind it. The name is compared with the content, never used to decide what it is.
 - Repeated 16-byte blocks among random-looking bytes are reported: the trace a block cipher leaves in ECB mode. **Show copies** selects them, and N steps through them.
 
 ## Evidence and provenance

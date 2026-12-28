@@ -4,18 +4,19 @@ import { KIND_NAME, hex, size } from "../core/analyse";
 import { applyOp } from "../core/decode";
 import { CUBE, LENSES, TRACE_Y, type Lens } from "../core/layout";
 import type { Region } from "../core/types";
-import { Scope, type ColorMode } from "../gl/scope";
+import { ENTROPY_LINES, Scope, type ColorMode } from "../gl/scope";
 import { CLASS_COLOR, CLASS_NAME, KIND_COLOR, RAMP_ENTROPY, RAMP_VALUE } from "../palette";
 import { clear, detectRows, listen, regionAt, resetView, restudy, scope as range, select, selectMask, setRows, stopStudy, useCurrent, useStore } from "../store";
 import { Icon, IconBtn, Swatch } from "./bits";
 
 const set = useStore.setState;
-export const LENS_NAME: Record<Lens, string> = { map: "Map", cube: "Cube", rows: "Rows", trace: "Trace" };
+export const LENS_NAME: Record<Lens, string> = { map: "Map", cube: "Cube", rows: "Rows", trace: "Trace", entropy: "Entropy" };
 const ABOUT: Record<Lens, string> = {
   map: "The whole file on a folded line. Neighbours in the file stay neighbours here.",
   cube: "Each byte placed by its value and the two after it. Every kind of data has its own shape.",
   rows: "Bytes in reading order. Change the width until pictures and tables line up.",
   trace: "Value against position, like a seismograph. Sound and counters show as curves.",
+  entropy: "Randomness against position. Compressed and encrypted bytes sit near the top, padding on the floor.",
 };
 export const COLOR_NAME: Record<ColorMode, string> = { material: "Material", class: "Byte class", value: "Value", entropy: "Randomness", pixels: "Pixels" };
 
@@ -44,12 +45,13 @@ export function Stage() {
       ruled = key; labels = []; tags.current!.replaceChildren();
       if (s.lens === "cube") { tag("First byte", [0, -CUBE * 1.12, -CUBE], undefined, true); tag("Second", [-CUBE * 1.1, 0, -CUBE], undefined, true); tag("Third", [CUBE * 1.08, -CUBE * 1.08, 0], undefined, true); const t = (127 / 128 - 1) * CUBE; tag("Readable text lives here", [t, t, t]); }
       else if (s.lens === "trace") for (const v of [0, 32, 127, 255]) tag(hex(v, 2).replace("0X", "0x"), [0, (v / 128 - 1) * TRACE_Y, 0], undefined, true);
+      else if (s.lens === "entropy") for (const v of ENTROPY_LINES) tag(v === 8 ? "8 bits per byte" : v === 7 ? "7: compressed or encrypted above" : String(v), [0, (v / 4 - 1) * TRACE_Y, 0], undefined, v !== 7);
       else if (c?.analysis) { const n = c.bytes.length; [...c.analysis.regions].filter((r) => r.kind !== "padding" && r.end - r.start > n * 0.006).sort((a, b) => b.end - b.start - a.end + a.start).slice(0, 14).forEach((r) => tag(KIND_NAME[r.kind], (r.start + r.end) >> 1, KIND_COLOR[r.kind])); }
     };
     sc.onFrame = () => {
       const s = useStore.getState(), w = host.clientWidth, h = host.clientHeight, used: [number, number, number][] = [], quiet = sc.moving || s.color === "pixels" && s.lens === "rows";
       for (const l of labels) {
-        const i = typeof l.at === "number" ? Math.floor(l.at / sc.plan!.stride) : 0, [x, y, ok] = typeof l.at === "number" ? sc.at(i) : sc.project(s.lens === "trace" ? -sc.plan!.aspect : l.at[0], l.at[1], l.at[2]), W = l.el.offsetWidth, px = Math.round(x - (typeof l.at === "number" ? W / 2 : 0)), py = Math.round(y - 8);
+        const i = typeof l.at === "number" ? Math.floor(l.at / sc.plan!.stride) : 0, [x, y, ok] = typeof l.at === "number" ? sc.at(i) : sc.project(s.lens === "trace" || s.lens === "entropy" ? -sc.plan!.aspect : l.at[0], l.at[1], l.at[2]), W = l.el.offsetWidth, px = Math.round(x - (typeof l.at === "number" ? W / 2 : 0)), py = Math.round(y - 8);
         const hit = used.some(([a, b, c]) => Math.abs(b - py) < 19 && px < a + c + 10 && a < px + W + 10), vis = ok && !hit && !quiet && px > 2 && py > 44 && px + W < w - 2 && py < h - 64;
         if (vis) used.push([px, py, W]);
         l.el.style.opacity = vis ? "1" : "0"; l.el.style.transform = `translate(${px}px,${py}px)`;
@@ -64,7 +66,7 @@ export function Stage() {
       if (s.width !== o.width || s.lead !== o.lead || s.fold !== o.fold) sc.setRows(s.width, s.lead, s.fold);
       if (s.selection !== o.selection) sc.setSelection(s.selection);
       if (s.color !== o.color || s.phase !== o.phase || s.bgr !== o.bgr) sc.setColor(s.color, s.phase, s.bgr);
-      if (s.lens !== o.lens) { sc.setLens(s.lens); if (s.selection && s.fly === o.fly && s.lens !== "cube" && !s.selection.mask && s.lens !== "trace") sc.home(); }
+      if (s.lens !== o.lens) { sc.setLens(s.lens); if (s.selection && s.fly === o.fly && s.lens !== "cube" && !s.selection.mask && s.lens !== "trace" && s.lens !== "entropy") sc.home(); }
       if (s.treat !== o.treat || s.selection !== o.selection) { const r = range(s); sc.setTreat(s.treat ? { ...s.treat, start: r.start, end: r.end } : null); }
       if (s.focus !== o.focus) sc.setFocus(s.focus);
       if (s.playAt !== o.playAt || s.playing !== o.playing) sc.setPlay(s.playing ? s.playAt : -1, (s.playing?.rate ?? 1) * 0.09);

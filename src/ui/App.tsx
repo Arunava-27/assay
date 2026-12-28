@@ -11,7 +11,7 @@ import { Right } from "./Right";
 import { Stage } from "./Stage";
 
 const set = useStore.setState, mac = /Mac|iP/.test(navigator.platform), mod = mac ? "⌘" : "Ctrl+";
-const KEYS: [string, string][] = [["1 2 3 4", "Switch lens"], [`${mod}K or /`, "Search and commands"], ["L, or Shift + drag", "Lasso bytes in any lens"], ["Click, double-click", "Select a region, fly to it"], ["Drag, scroll", "Move or turn, zoom"], ["Space", "Listen"], ["N, Shift+N", "Next and previous match"], ["M", "Mark the selection"], ["O", "Open the selection as a layer"], ["[ and ]", "Side panels"], ["0", "Reset the view"], ["Esc", "Clear"]];
+const KEYS: [string, string][] = [["1 to 5", "Switch lens"], [`${mod}K or /`, "Search and commands"], ["L, or Shift + drag", "Lasso bytes in any lens"], ["Click, double-click", "Select a region, fly to it"], ["Drag, scroll", "Move or turn, zoom"], ["Space", "Listen"], ["N, Shift+N", "Next and previous match"], ["M", "Mark the selection"], ["O", "Open the selection as a layer"], ["[ and ]", "Side panels"], ["0", "Reset the view"], ["Esc", "Clear"]];
 
 function Modal({ title, onClose, children, wide }: { title: string; onClose?: () => void; children: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);

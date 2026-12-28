@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import * as audio from "./audio";
 import { hex, size } from "./core/analyse";
+import { carveBundle, carvedFiles } from "./core/carving";
 import { findAll, parsePattern, type Op } from "./core/decode";
 import { derive, deriveSync, explain, type Derivation } from "./core/derive";
 import type { Lens } from "./core/layout";
@@ -49,7 +50,7 @@ export const useCurrent = () => useStore((s) => s.specimens.find((x) => x.id ===
 let toastTimer = 0;
 export function say(text: string, bad = false) { set({ toast: { text, bad, tick: performance.now() } }); clearTimeout(toastTimer); toastTimer = window.setTimeout(() => set({ toast: null }), bad ? 6000 : 2600); }
 
-type Job = { id: string; bytes: Uint8Array };
+type Job = { id: string; bytes: Uint8Array; name: string };
 type Msg = { id: string; stage?: string; hashes?: Hashes; analysis?: Analysis; error?: string };
 const patch = (id: string, p: Partial<Specimen>) => set((s) => ({ specimens: s.specimens.map((x) => (x.id === id ? { ...x, ...p } : x)) }));
 const marksKey = (sha: string) => "assay.marks." + sha;
@@ -70,7 +71,7 @@ const jobs = new Jobs<Job, Msg>(() => new Worker(new URL("./core/worker.ts", imp
 });
 let serial = 0;
 export function stopStudy(id: string) { if (jobs.cancel(id)) patch(id, { status: "stopped", stage: undefined }); }
-export function restudy(id: string) { const s = get().specimens.find((x) => x.id === id); if (s) { patch(id, { status: "reading", error: undefined, analysis: undefined }); jobs.add({ id, bytes: s.bytes }); } }
+export function restudy(id: string) { const s = get().specimens.find((x) => x.id === id); if (s) { patch(id, { status: "reading", error: undefined, analysis: undefined }); jobs.add({ id, bytes: s.bytes, name: s.name }); } }
 /** Start each file at a row width that suits it: a bitmap's own stride, or the width the bytes line up at. */
 function fitRows(a: Analysis, n: number) {
   const px = a.format === "BMP image" ? a.parts[0].children?.find((c) => c.name === "Pixels") : undefined, w = px?.note?.match(/^\d+/);
@@ -87,7 +88,7 @@ export function open(name: string, bytes: Uint8Array, parent?: string, from?: De
   const s: Specimen = { id: `s${serial++}`, name, bytes, parent, from, status: "reading" };
   set((o) => ({ specimens: [...o.specimens, s] }));
   activate(s.id);
-  jobs.add({ id: s.id, bytes });
+  jobs.add({ id: s.id, bytes, name });
 }
 export function activate(id: string) {
   const s = get().specimens.find((x) => x.id === id);
@@ -242,7 +243,21 @@ export function save(kind: "bytes" | "report") {
     "", "## Analysis", ...(a?.modules.map((m) => `- ${m.name}: ${m.status === "done" ? "done" : `failed (${m.note})`} in ${Math.round(m.millis)} ms`) ?? [`- ${s.status === "stopped" ? "Stopped before it finished" : s.error ?? "Not finished"}`]),
     "", "## Material", ...(a?.regions.map((x) => `- ${line(x)}: ${x.kind}, ${x.entropy.toFixed(2)} bits per byte`) ?? []), "", "## Marks", ...get().marks.map((m) => `- ${line(m)}: ${m.name}`), "",
   ].join("\n");
+  download(body, kind === "bytes" ? `${s.name}.${r.start.toString(16)}-${r.end.toString(16)}.bin` : `${s.name}.assay.md`);
+}
+function download(body: BlobPart, name: string) {
   const url = URL.createObjectURL(new Blob([body])), el = document.createElement("a");
-  el.href = url; el.download = kind === "bytes" ? `${s.name}.${r.start.toString(16)}-${r.end.toString(16)}.bin` : `${s.name}.assay.md`; el.click();
+  el.href = url; el.download = name; el.click();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+/** Every embedded file and every object found inside, each checked, in one ZIP with a manifest. */
+export function exportCarved() {
+  const s = current(), a = s?.analysis;
+  if (!s || !a) return say("Wait for the analysis to finish, then export.", true);
+  const files = carvedFiles(s.bytes, a);
+  if (!files.length) return say("Nothing is embedded in this file, so there is nothing to carve.", true);
+  const z = carveBundle(s.bytes, a, s.name, files);
+  download(z as BlobPart, `${s.name}.carved.zip`);
+  const bad = files.filter((f) => !f.entry.verified).length;
+  say(`${files.length} files exported, ${bad ? `${bad} could not be verified: see MANIFEST.md` : "all verified"}`, bad > 0);
 }

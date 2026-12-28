@@ -4,7 +4,7 @@ import { KIND_NAME, hex, size } from "../core/analyse";
 import { verb } from "../core/derive";
 import type { Nested, Part } from "../core/types";
 import { KIND_COLOR } from "../palette";
-import { activate, close, editMarks, extract, openNested, run, select, selectPart, useCurrent, useStore, type Side, type Specimen } from "../store";
+import { activate, close, editMarks, exportCarved, extract, openNested, run, select, selectPart, useCurrent, useStore, type Side, type Specimen } from "../store";
 import { Icon, Swatch, Tabs, Trust } from "./bits";
 
 const focus = (r: { start: number; end: number } | null) => useStore.setState({ focus: r ? [r.start, r.end] : null });
@@ -66,6 +66,7 @@ export function Left() {
             </motion.div>); })}</AnimatePresence>
           {!finds.length && <Empty>{q ? `Nothing matches “${raw}”.` : a.nested?.some((x) => !x.skipped) ? `Recognised as ${a.format}. What it holds was opened and analysed: see Inside, under Structure.` : a.parts.length ? `Recognised as ${a.parts[0].name}. No hidden layers were found. Its parts are under Structure.` : "Nothing recognised. Try the Cube lens: its shape often says what the data is."}</Empty>}</>}
         {a && side === "structure" && <>
+          <div className="flex justify-end px-1 pb-1"><button className="btn !h-6 !px-2 text-[11.5px]" onClick={exportCarved} title="Every embedded file and every object found inside, each checked, in one ZIP with a manifest"><Icon n="export" s={12} />Export carved files</button></div>
           {parts.map((p) => <Node key={p.id} p={p} depth={0} q={q} />)}
           {!q && !!a.nested?.length && <><h3 className="px-2 pb-1 pt-4 font-medium text-mute" title="Extracted and analysed in the background, up to 3 levels deep">Inside, opened automatically</h3><Inside nodes={a.nested} path={[]} depth={0} /></>}
           {parts.length > 0 && regions.length > 0 && <h3 className="px-2 pb-1 pt-4 font-medium text-mute">Material</h3>}
