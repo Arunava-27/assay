@@ -66,6 +66,8 @@ Some tools cannot run in a browser. `npm run companion` starts a small Node scri
 - Tools start with fixed arguments and no shell. Each file is written to a new private folder and deleted before the answer is sent. Time and size are limited (`ASSAY_TIMEOUT`, 120 s).
 - It never runs the file. The tools it starts only read it.
 
+**With Docker**, no tools need installing: `npm run companion:docker` builds an image with radare2 6.2.6, capa 10.0.0, FLOSS 3.2.0 and Detect It Easy 4.0.0, and runs the companion in it, published only to 127.0.0.1:7373. Its token is printed in the container's output. `npm run companion:docker:ghidra` adds Ghidra 12.2 and Java 25 (a much larger image). `npm run test:tools` runs the adapters against these real tools (add `-- --ghidra` for Ghidra).
+
 A sandbox does run files. Set `ASSAY_SANDBOX_URL` to a CAPE server in an isolated machine and the Lab tab can send the current file there, after you tick that you understand it will run. Without one, **Load a sandbox report** reads a CAPE JSON report: the process tree, files, registry, commands, mutexes, DNS, HTTP and connections, and the sandbox's signatures with their ATT&CK tags. The report is matched to the open file by SHA-256.
 
 ## CTF tools
@@ -76,6 +78,14 @@ A sandbox does run files. Set `ASSAY_SANDBOX_URL` to a CAPE server in an isolate
 - **Save recipe** (under Provenance) writes every step from the file on disk to the current layer as JSON. **Replay a recipe** (`Ctrl+K`) applies one to the current layer.
 - PNG and BMP pictures are checked for data in the lowest bit of their colour values. EXIF (camera, software, time, GPS) and PNG text chunks are shown with the picture's details. WAV files show a spectrogram.
 - Hex searches (`de ad be ef`) match exactly; text searches match either case.
+
+## Views that stay in step
+
+Every view works on one selection: the five lenses, the core sample, the structure tree, the hex and bit view, the picture and the spectrogram.
+
+- **Compare with** (`Ctrl+K`) another open layer: the bytes that differ become the selection, so every view shows them and N steps through them. The inspector says how many bytes differ and where, which sections changed, and when an insertion shifted the rest.
+- **Context** (inspector): what the cursor or selection is inside (file, structure, section), its program address, the findings and indicators that overlap it, and the objects extracted from it.
+- **History** (Marks tab): what was opened, made, searched, marked, compared, solved and exported, each going back to its layer and bytes.
 
 ## Evidence and provenance
 

@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { hex, size } from "../core/analyse";
 import { applyOp, guessXor, strings, transform, type Op } from "../core/decode";
 import { toAddress, toOffset } from "../core/address";
@@ -6,13 +6,14 @@ import { disassemble, type Arch, type Instruction } from "../core/disasm";
 import type { Analysis } from "../core/types";
 import { runYara, type YaraResult } from "../core/yara";
 import { explain } from "../core/derive";
+import { related } from "../core/related";
 import { hashes, type Hashes } from "../core/hash";
 import { interpret } from "../core/interpret";
 import { spectrogram, wavSamples } from "../core/spectrum";
 import { bruteXor, cribXor } from "../core/ctf";
 import { entropyOf, histogram } from "../core/stats";
 import { CLASS_COLOR } from "../palette";
-import { activate, addMark, reveal, decodeScope, saveRecipe, solveScope, cut, decode64, decompress, peel, save, scope, say, select, step, useCurrent, useStore, type Tab } from "../store";
+import { activate, addMark, openNested, reveal, decodeScope, saveRecipe, solveScope, cut, decode64, decompress, peel, save, scope, say, select, step, useCurrent, useStore, type Tab } from "../store";
 import { IconBtn, Tabs } from "./bits";
 
 const set = useStore.setState;
@@ -57,6 +58,8 @@ export function Right() {
         <Picture />
         <Spectrogram />
         {fields.length > 0 && <dl className="mt-2.5 grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5 border-t border-line pt-2.5 text-[12px]">{fields.map((f) => <div key={f.name} className="contents"><dt className="text-mute">{f.name}</dt><dd className="truncate text-right text-bone">{f.at !== undefined ? <button className="underline decoration-edge underline-offset-3 hover:decoration-bone" onClick={() => select(f.at!, f.at! + (f.size ?? 1), f.name, true)}>{f.value}</button> : f.value}</dd></div>)}</dl>}
+        <CompareBox />
+        <Context />
         {!sel && <Provenance />}
         {sel && !sel.mask && <SelectionHashes key={`${spec.id}:${sel.start}:${sel.end}`} start={sel.start} end={sel.end} />}
       </div>
@@ -70,6 +73,35 @@ const HASH_NAMES = [["md5", "MD5"], ["sha1", "SHA-1"], ["sha256", "SHA-256"], ["
 function HashList({ h }: { h: Hashes }) {
   const copy = (name: string, v: string) => navigator.clipboard?.writeText(v).then(() => say(`Copied the ${name}`), () => say("This browser would not allow copying.", true));
   return <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">{HASH_NAMES.map(([k, name]) => <div key={k} className="contents"><dt className="text-mute">{name}</dt><dd className="min-w-0"><button onClick={() => copy(name, h[k])} title={`Copy the ${name}`} className="mono break-all text-left leading-[1.5] text-ink hover:text-bone">{h[k]}</button></dd></div>)}</dl>;
+}
+
+/** The comparison with another layer, while it lasts. The differing bytes are the selection, so every view shows them. */
+function CompareBox() {
+  const spec = useCurrent()!, cmp = useStore((s) => s.compare), other = useStore((s) => s.specimens.find((x) => x.id === s.compare?.other));
+  if (!cmp || cmp.self !== spec.id || !other) return null;
+  const d = cmp.diff;
+  return <section aria-label="Comparison" className="mt-2.5 border-t border-line pt-2.5 text-[12px]">
+    <p className="text-bone">Compared with {other.name}</p>
+    <p className="text-mute">{d.same ? "The two are identical." : `${d.changed.toLocaleString("en")} bytes differ, in ${d.runs.length.toLocaleString("en")} place${d.runs.length === 1 ? "" : "s"}.`}{d.extra ? ` One is ${d.extra.toLocaleString("en")} bytes longer.` : ""}{!d.same && d.prefix + d.suffix >= Math.min(spec.bytes.length, other.bytes.length) && d.extra ? ` They share their first ${size(d.prefix)} and last ${size(d.suffix)}, so bytes were inserted or removed between.` : ""}</p>
+    {d.sections && <div className="mt-1 flex flex-wrap gap-x-3">{d.sections.map((x) => <span key={x.name} className={x.status === "same" ? "text-mute" : "text-bone"}>{x.name}: {x.status}</span>)}</div>}
+    <button className="btn mt-1.5 !h-6 !px-2 text-[11.5px]" onClick={() => set({ compare: null, selection: null })}>Stop comparing</button>
+  </section>;
+}
+
+/** What the cursor or selection is inside, and what connects to it: one place where the views meet. */
+function Context() {
+  const spec = useCurrent()!, a = spec.analysis, sel = useStore((s) => s.selection), cursor = useStore((s) => s.cursor);
+  if (!a) return null;
+  const [s0, e0] = sel && !sel.mask ? [sel.start, sel.end] : [cursor, cursor + 1], r = related(a, s0, e0);
+  if (!r.path.length && !r.address && !r.indicators.length && !r.nested.length) return null;
+  const B = ({ children, go, label }: { children: ReactNode; go: () => void; label?: string }) => <button aria-label={label} onClick={go} className="row block w-full truncate rounded-[3px] px-1 text-left text-ink">{children}</button>;
+  return <section aria-label="Context" className="mt-2.5 border-t border-line pt-2 text-[12px]">
+    {!!r.path.length && <p className="text-bone">{r.path.join(" › ")}</p>}
+    {r.address && <p className="mono text-mute">Address {hex(r.address.addr)}</p>}
+    {r.findings.filter((f) => !(sel && f.start === sel.start && f.end === sel.end)).slice(0, 4).map((f) => <B key={f.id} go={() => select(f.start, f.end, f.title, true)}>{f.title}</B>)}
+    {r.indicators.slice(0, 6).map((x) => <B key={x.kind + x.at} label={`${x.kind} ${x.value}`} go={() => select(x.at, x.at + x.value.length * (x.wide ? 2 : 1), x.kind, true)}><span className="text-mute">{x.kind} </span><span className="mono">{x.value}</span></B>)}
+    {r.nested.slice(0, 4).map((n) => <B key={n.name + n.from.start} go={() => openNested([n])}><span className="text-mute">Opens as </span>{n.name}<span className="text-mute"> · {n.format}</span></B>)}
+  </section>;
 }
 
 /** Where this layer came from, and its hashes: enough to rebuild it and to show it was not changed. */

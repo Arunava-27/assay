@@ -248,6 +248,24 @@ const tests = {
     await left.getByText("This report is for this file.").waitFor(); await left.getByText("whoami.exe").first().waitFor();
     await left.getByText("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\updater").waitFor(); await left.getByText("T1547.001").waitFor();
   },
+  "compare, context and history stay in step with the selection": async (p) => {
+    const orig = readFileSync(new URL("./corpus/suspicious.exe", import.meta.url)), patched = Buffer.from(orig), url = orig.indexOf("http://update"); patched[0x401] ^= 1; patched[0x402] ^= 1; patched[url + 20] = 0x41; // two bytes of code, and a letter of the URL's host name
+    await give(p, "suspicious.exe", orig); await heading(p).filter({ hasText: "suspicious.exe" }).waitFor(); await ready(p);
+    await give(p, "patched.exe", patched); await heading(p).filter({ hasText: "patched.exe" }).waitFor(); await ready(p);
+    await p.keyboard.press("Control+k"); await p.keyboard.type("Compare with suspicious.exe"); await p.keyboard.press("Enter");
+    await heading(p).filter({ hasText: "Differs from suspicious.exe" }).waitFor();
+    const box = inspector(p).getByRole("region", { name: "Comparison" });
+    await box.getByText("3 bytes differ, in 2 places.").waitFor(); await box.getByText(".text: changed").waitFor(); await box.getByText(".rsrc: same").waitFor();
+    const ctx = inspector(p).getByRole("region", { name: "Context" });
+    await ctx.getByText("Windows executable › .text").waitFor();
+    await p.keyboard.press("n"); await ctx.getByText("Windows executable › .rdata").waitFor();
+    await ctx.getByRole("button", { name: /^URL / }).waitFor();
+    await box.getByRole("button", { name: "Stop comparing" }).click();
+    const left = p.getByRole("complementary", { name: "Findings and structure" });
+    await left.getByRole("tab", { name: "Marks" }).click();
+    await left.getByRole("button", { name: /Compared patched\.exe with suspicious\.exe/ }).waitFor();
+    await left.getByRole("button", { name: /^Opened suspicious\.exe/ }).click(); await heading(p).filter({ hasText: "suspicious.exe" }).waitFor();
+  },
   "a file opened after another starts at its own row width": async (p) => {
     const buf = Buffer.alloc(1500); for (let i = 0; i < 1500; i++) buf[i] = (i * 7919) % 251;
     await give(p, "small.bin", buf); await heading(p).filter({ hasText: "small.bin" }).waitFor(); await ready(p);

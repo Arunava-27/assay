@@ -62,6 +62,15 @@ function Intel({ q }: { q: string }) {
     </>}
   </>;
 }
+/** What was done, newest first. Each entry goes back to its layer and bytes, while that layer is open. */
+function History({ q }: { q: string }) {
+  const h = useStore((s) => s.history), open = useStore((s) => s.specimens), list = [...h].reverse().filter((x) => !q || x.text.toLowerCase().includes(q));
+  if (!list.length) return null;
+  return <><h3 className="px-2 pb-1 pt-4 font-medium text-mute">History</h3>{list.map((x, i) => {
+    const here = open.some((s) => s.id === x.layer);
+    return <button key={i} disabled={!here} onClick={() => { activate(x.layer!); if (x.range) select(x.range[0], x.range[1], x.text, true); }} className="row flex w-full gap-2 rounded-[4px] px-2 py-1 text-left disabled:!opacity-60"><span className="min-w-0 flex-1 text-ink">{x.text}</span><span className="mono shrink-0 text-faint">{new Date(x.at).toTimeString().slice(0, 5)}</span></button>;
+  })}</>;
+}
 const match = (p: Part, q: string): boolean => !q || `${p.name} ${p.note ?? ""}`.toLowerCase().includes(q) || !!p.children?.some((c) => match(c, q));
 const Empty = ({ children }: { children: ReactNode }) => <p className="px-2 py-3 text-mute">{children}</p>;
 
@@ -95,7 +104,8 @@ export function Left() {
         {spec && side === "lab" && <Lab />}
         {side === "marks" && <>{mk.map((m) => (
           <div key={m.id} className="row group flex h-9 items-center rounded-[4px] pr-1" {...over(m)}><button aria-label={`Go to ${m.name}`} onClick={() => select(m.start, m.end, m.name, true)} className="mono h-full pl-2 pr-1 text-mute hover:text-bone">{hex(m.start)}</button><input aria-label="Mark name" value={m.name} onChange={(e) => editMarks(marks.map((x) => (x.id === m.id ? { ...x, name: e.target.value } : x)))} className="h-7 min-w-0 flex-1 rounded-[3px] bg-transparent px-1.5 text-bone focus:bg-base" /><button aria-label={`Delete mark ${m.name}`} onClick={() => editMarks(marks.filter((x) => x.id !== m.id))} className="grid size-6 place-items-center text-mute opacity-0 hover:text-bone focus-visible:opacity-100 group-hover:opacity-100"><Icon n="close" s={11} /></button></div>))}
-          {!mk.length && <Empty>{q ? `Nothing matches “${raw}”.` : <>Select some bytes and press <kbd>M</kbd> to keep your place. Marks are remembered for this file.</>}</Empty>}</>}
+          {!mk.length && <Empty>{q ? `Nothing matches “${raw}”.` : <>Select some bytes and press <kbd>M</kbd> to keep your place. Marks are remembered for this file.</>}</Empty>}
+          <History q={q} /></>}
       </div>
     </div>
   );

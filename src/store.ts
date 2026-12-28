@@ -6,6 +6,7 @@ import { solve } from "./core/ctf";
 import { findAll, isHexPattern, parsePattern, type Op } from "./core/decode";
 import { derive, deriveSync, explain, type Derivation } from "./core/derive";
 import type { Lens } from "./core/layout";
+import { diff, type Diff } from "./core/diff";
 import { sameBytes, type Hashes } from "./core/hash";
 import { Jobs, type Port } from "./core/jobs";
 import { repeatedBlocks } from "./core/repeats";
@@ -18,6 +19,8 @@ export const MAX_FILE = 64 * 1024 * 1024;
 export interface Specimen { id: string; name: string; bytes: Uint8Array; parent?: string; from?: Derivation; status: "reading" | "ready" | "error" | "stopped"; stage?: string; hashes?: Hashes; analysis?: Analysis; error?: string }
 export interface Selection { start: number; end: number; count: number; name: string; mask?: Uint8Array; hits?: number[] }
 export interface Mark { id: string; name: string; start: number; end: number }
+/** One thing done in the investigation, for the history: when, what, and which layer and bytes it was about. */
+export interface Moment { at: number; text: string; layer?: string; range?: [number, number] }
 export interface Treat { op: Op; key: number[] }
 export type Side = "findings" | "structure" | "intel" | "lab" | "marks";
 export type Tab = "hex" | "values" | "strings" | "treat" | "code" | "rules";
@@ -25,6 +28,7 @@ interface Prefs { lens: Lens; color: ColorMode; leftW: number; rightW: number; c
 interface State extends Prefs {
   specimens: Specimen[]; active: string | null; selection: Selection | null; hover: number; cursor: number; focus: [number, number] | null;
   width: number; lead: number; fold: boolean; phase: number; bgr: boolean; treat: Treat | null; lasso: boolean; playing: { start: number; end: number; rate: number } | null; playAt: number;
+  history: Moment[]; compare: { self: string; other: string; diff: Diff } | null;
   marks: Mark[]; fly: { start: number; end: number; home?: boolean; tick: number }; palette: string | null; picker: boolean; toast: { text: string; bad?: boolean; tick: number } | null; help: boolean;
 }
 
@@ -39,7 +43,7 @@ const store = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.st
 
 export const useStore = create<State>(() => ({
   ...saved(), specimens: [], active: null, selection: null, hover: -1, cursor: 0, focus: null, width: 64, lead: 0, fold: true, phase: 0, bgr: false, treat: null, lasso: false,
-  playing: null, playAt: -1, marks: [], fly: { start: 0, end: 0, tick: 0 }, palette: null, picker: false, toast: null, help: false,
+  playing: null, playAt: -1, history: [], compare: null, marks: [], fly: { start: 0, end: 0, tick: 0 }, palette: null, picker: false, toast: null, help: false,
 }));
 const set = useStore.setState, get = useStore.getState;
 useStore.subscribe((s, o) => {
@@ -88,6 +92,8 @@ export function open(name: string, bytes: Uint8Array, parent?: string, from?: De
   if (same) return activate(same.id);
   const s: Specimen = { id: `s${serial++}`, name, bytes, parent, from, status: "reading" };
   set((o) => ({ specimens: [...o.specimens, s] }));
+  const up = parent ? get().specimens.find((x) => x.id === parent) : undefined;
+  log(up && from ? `Made ${name} from ${up.name} by ${explain(from)}` : `Opened ${name}, ${size(bytes.length)}`, s.id);
   activate(s.id);
   jobs.add({ id: s.id, bytes, name });
 }
@@ -96,7 +102,7 @@ export function activate(id: string) {
   if (!s) return;
   stopAudio();
   const marks = s.hashes ? readMarks(s.hashes.sha256) : [];
-  set({ active: id, selection: null, treat: null, focus: null, hover: -1, cursor: 0, marks, picker: false });
+  set((o) => ({ active: id, selection: null, treat: null, focus: null, hover: -1, cursor: 0, marks, picker: false, compare: o.compare?.self === id ? o.compare : null }));
   if (s.analysis) fitRows(s.analysis, s.bytes.length);
 }
 export function close(id: string) {
@@ -151,6 +157,7 @@ export function search(q: string) {
   const m = new Uint8Array(s.bytes.length);
   for (const h of hits) m.fill(1, h, h + p.length);
   selectMask(m, `“${q}”`, hits);
+  log(`Searched ${s.name} for “${q}”: ${hits.length.toLocaleString("en")} matches`, s.id, [hits[0], hits[0] + p.length]);
   say(`${hits.length === 20000 ? "First 20,000" : hits.length.toLocaleString("en")} ${hits.length === 1 ? "match" : "matches"}`);
 }
 export function step(dir: 1 | -1) {
@@ -214,9 +221,23 @@ export function showRepeats(start: number, end: number, size = 16) {
   say(`${r.copies.toLocaleString("en")} copies of ${r.groups.length.toLocaleString("en")} blocks. The most common appears ${r.groups[0].length} times.`);
 }
 
+/** Adds to the history. Everything that changes what is open, or finds something, says so here. */
+export function log(text: string, layer = get().active ?? undefined, range?: [number, number]) { set((s) => ({ history: [...s.history, { at: Date.now(), text, layer, range }].slice(-500) })); }
+/** Compares this layer with another, byte by byte and section by section, and selects every byte that differs. */
+export function compareWith(id: string) {
+  const s = current(), o = get().specimens.find((x) => x.id === id);
+  if (!s || !o) return;
+  const d = diff(s.bytes, o.bytes, s.analysis, o.analysis), m = new Uint8Array(s.bytes.length);
+  for (const r of d.runs) m.fill(1, r.start, r.end);
+  if (s.bytes.length > o.bytes.length) m.fill(1, o.bytes.length);
+  set({ compare: { self: s.id, other: o.id, diff: d } });
+  if (!selectMask(m, `Differs from ${o.name}`, d.runs.map((r) => r.start))) set({ selection: null });
+  log(`Compared ${s.name} with ${o.name}: ${d.same ? "identical" : `${d.changed.toLocaleString("en")} bytes differ${d.extra ? `, and one is ${d.extra.toLocaleString("en")} bytes longer` : ""}`}`);
+}
 export function addMark() {
   const { selection: s, marks } = get(), c = current();
   if (!s || !c) return say("Select some bytes first, then mark them.", true);
+  log(`Marked ${s.name}`, c.id, [s.start, s.end]);
   const next = [...marks, { id: crypto.randomUUID?.() ?? String(performance.now()), name: s.name, start: s.start, end: s.end }];
   set({ marks: next, side: "marks", leftOpen: narrow ? get().leftOpen : true }); if (c.hashes) store(marksKey(c.hashes.sha256), next); say("Marked");
 }
@@ -259,6 +280,7 @@ export function saveRecipe() {
   if (chain.length < 2) return say("This is the file itself: there are no steps to save.", true);
   const recipe = { tool: "Assay", kind: "recipe", root: { name: chain[0].name, sha256: chain[0].hashes?.sha256 }, steps: chain.slice(1).map((x) => ({ name: x.name, from: x.from })) };
   download(JSON.stringify(recipe, null, 1), `${s!.name}.recipe.json`);
+  log(`Saved the recipe for ${s!.name}`);
 }
 export function replayRecipe(text: string) {
   const s = current();
@@ -281,6 +303,7 @@ export function solveScope() {
   if (!found) return say("No flag within six decoding steps. Try a key, or decode by hand.", true);
   openNested(found.steps.map((x, i) => (i ? x : { ...x, from: { ...x.from, start: x.from.start + r.start, end: x.from.end + r.start } })));
   say(`${found.steps.map((x) => x.name).join(" → ")} gives ${found.flag}`);
+  log(`Solved: ${found.steps.map((x) => x.name).join(" → ")} gives ${found.flag}`);
 }
 
 /** Every embedded file and every object found inside, each checked, in one ZIP with a manifest. */
@@ -291,6 +314,7 @@ export function exportCarved() {
   if (!files.length) return say("Nothing is embedded in this file, so there is nothing to carve.", true);
   const z = carveBundle(s.bytes, a, s.name, files);
   download(z as BlobPart, `${s.name}.carved.zip`);
+  log(`Exported ${files.length} carved files from ${s.name}`);
   const bad = files.filter((f) => !f.entry.verified).length;
   say(`${files.length} files exported, ${bad ? `${bad} could not be verified: see MANIFEST.md` : "all verified"}`, bad > 0);
 }

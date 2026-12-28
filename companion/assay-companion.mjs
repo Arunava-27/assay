@@ -11,7 +11,7 @@
  * with fixed arguments and no shell, so nothing in a file can become a command. Each file is written to a new private folder and
  * deleted when the tool ends. Run times and sizes are limited.
  *
- * Settings, all optional: ASSAY_PORT (7373), ASSAY_TOKEN (random), ASSAY_ORIGINS (comma separated), ASSAY_TIMEOUT seconds (120),
+ * Settings, all optional: ASSAY_HOST (127.0.0.1; 0.0.0.0 only inside a container published to the host's 127.0.0.1), ASSAY_PORT (7373), ASSAY_TOKEN (random), ASSAY_ORIGINS (comma separated), ASSAY_TIMEOUT seconds (120),
  * ASSAY_SANDBOX_URL (a CAPE server, such as http://192.168.56.10:8000), GHIDRA_HOME, and ASSAY_TOOL_<NAME> to point at a tool,
  * as a path or a JSON array of a command and its first arguments.
  */
@@ -75,14 +75,14 @@ function run(cmd, args, timeout, limit) {
 /** Tools often print warnings before their JSON. Take the JSON. */
 const json = (text) => { const i = text.search(/[[{]/); if (i < 0) throw new Error("It printed no JSON."); return JSON.parse(text.slice(i)); };
 
-export async function start({ port = Number(process.env.ASSAY_PORT ?? 7373), token = process.env.ASSAY_TOKEN ?? randomBytes(24).toString("hex"), origins = (process.env.ASSAY_ORIGINS ?? "http://127.0.0.1:4173,http://localhost:4173,http://127.0.0.1:5173,http://localhost:5173").split(","),
+export async function start({ host = process.env.ASSAY_HOST ?? "127.0.0.1", port = Number(process.env.ASSAY_PORT ?? 7373), token = process.env.ASSAY_TOKEN ?? randomBytes(24).toString("hex"), origins = (process.env.ASSAY_ORIGINS ?? "http://127.0.0.1:4173,http://localhost:4173,http://127.0.0.1:5173,http://localhost:5173").split(","),
   tools = detect(), sandbox = process.env.ASSAY_SANDBOX_URL, timeout = Number(process.env.ASSAY_TIMEOUT ?? 120) * 1000, maxBody = 64 * 1024 * 1024, quiet = false } = {}) {
   const want = Buffer.from(token);
   const server = createServer(async (req, res) => {
     const origin = req.headers.origin, send = (code, body) => { res.statusCode = code; res.setHeader("content-type", "application/json"); res.end(JSON.stringify(body)); };
     if (origin && origins.includes(origin)) { res.setHeader("access-control-allow-origin", origin); res.setHeader("vary", "origin"); res.setHeader("access-control-allow-headers", "authorization, content-type, x-assay-confirm, x-assay-name"); res.setHeader("access-control-allow-methods", "GET, POST"); }
-    const { port: p } = server.address();
-    if (![`127.0.0.1:${p}`, `localhost:${p}`].includes(req.headers.host ?? "")) return send(403, { error: "This companion only answers to 127.0.0.1." });
+    // The name, not the port: Docker may publish the port as another number. A page on any other name is a DNS rebinding attempt.
+    if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host ?? "")) return send(403, { error: "This companion only answers to 127.0.0.1." });
     if (origin && !origins.includes(origin)) return send(403, { error: "This companion only answers to Assay." });
     if (req.method === "OPTIONS") { res.statusCode = 204; return res.end(); }
     const got = Buffer.from((req.headers.authorization ?? "").replace(/^Bearer /, ""));
@@ -132,7 +132,7 @@ export async function start({ port = Number(process.env.ASSAY_PORT ?? 7373), tok
       return send(404, { error: "There is nothing here." });
     } catch (e) { return send(500, { error: e.message }); }
   });
-  await new Promise((r) => server.listen(port, "127.0.0.1", r));
+  await new Promise((r) => server.listen(port, host, r));
   const actual = server.address().port;
   if (!quiet) {
     console.log(`Assay companion on http://127.0.0.1:${actual}\nToken: ${token}\nTools: ${Object.keys(tools).join(", ") || "none found"}\nSandbox: ${sandbox ?? "none"}`);
