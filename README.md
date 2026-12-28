@@ -123,8 +123,6 @@ npm run test:tools     # the companion's adapters against the real tools in Dock
 
 On Windows, point `CHROME` at Chrome first, for example in Git Bash: `export CHROME="C:/Program Files/Google/Chrome/Application/chrome.exe"`.
 
-Two browser journeys are intermittent on some machines and are being investigated rather than hidden: the drawing check in the Map lens (about one run in twenty, only when three journeys run in parallel), and listening, which can fail to start or stop at once when Space is pressed within a moment of a file finishing analysis.
-
 ## Code
 
 - `src/core`: analysis with no interface code. Material detection, format parsers and their checks, key recovery, layouts.

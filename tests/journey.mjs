@@ -11,7 +11,9 @@ const b = await chromium.launch({ executablePath: process.env.CHROME ?? "/usr/bi
 const inspector = (p) => p.getByRole("complementary", { name: "Inspector" }), heading = (p) => inspector(p).getByRole("heading", { level: 2 });
 const ready = (p) => p.getByText("Studying").first().waitFor({ state: "hidden" });
 const settled = (p) => p.waitForFunction(() => window.__scope && !window.__scope.moving && window.__scope.plan);
-const open = async (p, name) => { await p.keyboard.press("Control+o"); await p.getByRole("button", { name }).click(); await ready(p); await settled(p); };
+// A sample is fetched before it opens. Until then nothing is studying, so ready() alone would pass at once, with the dialog
+// still open and the old file still showing. Wait for the dialog to close, which happens when the new file becomes active.
+const open = async (p, name) => { await p.keyboard.press("Control+o"); await p.getByRole("button", { name }).click(); await p.getByRole("dialog", { name: "Open a file" }).waitFor({ state: "detached" }); await ready(p); await settled(p); };
 const finding = (p, title) => p.getByRole("complementary", { name: "Findings and structure" }).locator(".row", { hasText: title });
 const give = async (p, name, buffer) => { await p.keyboard.press("Control+o"); await p.getByTestId("file").setInputFiles({ name, mimeType: "application/octet-stream", buffer }); };
 
@@ -65,7 +67,8 @@ const tests = {
   "the drawing puts each byte where picking expects it": async (p) => {
     const buf = Buffer.alloc(1500); for (let i = 0; i < 1500; i++) buf[i] = 60 + ((i * 7919) % 97); buf[777] = 255;
     await p.keyboard.press("Control+o"); await p.getByTestId("file").setInputFiles({ name: "probe.bin", mimeType: "application/octet-stream", buffer: buf });
-    await ready(p); await settled(p);
+    // Wait for probe.bin itself: measured while it is still flying in, its particles are off their places by design.
+    await heading(p).filter({ hasText: "probe.bin" }).waitFor(); await ready(p); await settled(p);
     for (const lens of ["map", "rows", "trace", "cube", "entropy"]) {
       await p.keyboard.press({ map: "1", cube: "2", rows: "3", trace: "4", entropy: "5" }[lens]); await settled(p); await p.waitForTimeout(1100);
       const off = await p.evaluate(() => {
