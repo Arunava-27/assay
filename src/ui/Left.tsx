@@ -2,9 +2,10 @@ import { AnimatePresence, motion } from "motion/react";
 import { useMemo, useState, type ReactNode } from "react";
 import { KIND_NAME, hex, size } from "../core/analyse";
 import { verb } from "../core/derive";
+import { suggest, type Step } from "../core/next";
 import type { Nested, Part } from "../core/types";
 import { KIND_COLOR } from "../palette";
-import { activate, close, editMarks, exportCarved, extract, openNested, run, select, selectPart, useCurrent, useStore, type Side, type Specimen } from "../store";
+import { activate, close, editMarks, exportCarved, extract, openNested, repairChecksums, run, select, selectPart, useCurrent, useStore, type Side, type Specimen } from "../store";
 import { Icon, Swatch, Tabs, Trust } from "./bits";
 import { Lab } from "./Lab";
 
@@ -71,6 +72,18 @@ function History({ q }: { q: string }) {
     return <button key={i} disabled={!here} onClick={() => { activate(x.layer!); if (x.range) select(x.range[0], x.range[1], x.text, true); }} className="row flex w-full gap-2 rounded-[4px] px-2 py-1 text-left disabled:!opacity-60"><span className="min-w-0 flex-1 text-ink">{x.text}</span><span className="mono shrink-0 text-faint">{new Date(x.at).toTimeString().slice(0, 5)}</span></button>;
   })}</>;
 }
+/** What to do next, from what was found. Each step opens the panel that does it. */
+function NextSteps() {
+  const spec = useCurrent()!, steps = spec.analysis ? suggest(spec.analysis) : [], go = (g: Step["go"]) => {
+    const st = useStore.setState;
+    if (g === "repair") repairChecksums(); else if (g === "carve") exportCarved();
+    else if (g === "code" || g === "rules" || g === "treat") st({ tab: g, rightOpen: true });
+    else st({ side: g === "inside" ? "structure" : "lab" });
+  };
+  if (!steps.length) return null;
+  return <section aria-label="Next steps" className="mb-2 rounded-[4px] border border-line px-1 pb-1"><h3 className="px-1.5 pb-0.5 pt-1.5 text-[11.5px] font-medium uppercase tracking-[0.04em] text-faint">Next steps</h3>
+    {steps.map((x) => <button key={x.title} onClick={() => go(x.go)} title={x.why} className="row block w-full rounded-[3px] px-1.5 py-1 text-left"><span className="block text-bone">{x.title}</span><span className="block text-[11.5px] leading-snug text-mute">{x.why}</span></button>)}</section>;
+}
 const match = (p: Part, q: string): boolean => !q || `${p.name} ${p.note ?? ""}`.toLowerCase().includes(q) || !!p.children?.some((c) => match(c, q));
 const Empty = ({ children }: { children: ReactNode }) => <p className="px-2 py-3 text-mute">{children}</p>;
 
@@ -87,6 +100,7 @@ export function Left() {
         {spec?.status === "reading" && [70, 52, 64, 45].map((w, i) => <div key={i} className="m-2 h-3 animate-pulse rounded-[2px] bg-lift" style={{ width: `${w}%`, animationDelay: `${i * 90}ms` }} />)}
         {a && side === "findings" && <>
           {a.modules.some((m) => m.status === "failed") && <p role="alert" className="m-1 mb-2 rounded-[4px] border border-bad/50 px-2.5 py-2 text-[12px] text-bone">Part of the analysis failed, so some findings may be missing. <span className="text-mute">{a.modules.filter((m) => m.status === "failed").map((m) => `${m.name}: ${m.note}`).join(". ")}</span></p>}
+          {!q && <NextSteps />}
           <AnimatePresence initial>{finds.map((f, i) => { const on = sel?.start === f.start && sel.end === f.end; return (
             <motion.div key={spec.id + f.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0, transition: { delay: Math.min(0.5, i * 0.045) } }} className="row group relative rounded-[4px]" data-on={on} {...over(f)}>
               <button onClick={() => select(f.start, f.end, f.title, true)} className="block w-full px-2 py-2 text-left"><span className="flex items-start gap-2 pr-24 font-medium text-bone"><span className="mt-[5px] flex"><Trust c={f.confidence} why={`${f.method}: ${f.evidence}`} /></span><span>{f.title}</span></span><span className="block text-[12px] leading-snug text-mute">{f.detail}</span>{on && <span className="mt-1 block text-[11.5px] leading-snug text-faint">{f.method}. {f.evidence}</span>}</button>

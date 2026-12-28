@@ -97,6 +97,12 @@ Every view works on one selection: the five lenses, the core sample, the structu
 - **Context** (inspector): what the cursor or selection is inside (file, structure, section), its program address, the findings and indicators that overlap it, and the objects extracted from it.
 - **History** (Marks tab): what was opened, made, searched, marked, compared, solved and exported, each going back to its layer and bytes.
 
+## Next steps and reports
+
+- **Next steps** (top of Findings) are chosen from what was found, each with its reason, and each opens the panel that does it: repair a damaged structure's checksums, disassemble a program's entry point, run capa and Ghidra in the Lab, send a packed sample to a sandbox, open what the limits stopped, export carved files, try to unlock random-looking bytes, turn indicators into YARA rules.
+- Costly modules run only where what was found says they can help: the lowest-bit check for pictures, the decoding search for text, nested opening for files that hold others. The report lists every module, and why any was skipped.
+- **Save a report** writes Markdown a person can check: summary and hashes; every finding with its confidence, method and evidence; indicators; objects inside; provenance and edits; marks; history; next steps; and how it was analysed. **Save a report as JSON** writes the same facts for other tools.
+
 ## Evidence and provenance
 
 - Every finding shows how sure it is (high, medium or low), the method that found it, and the evidence. Select a finding to read its evidence. High means verified against the bytes, such as matching checksums.
@@ -109,12 +115,15 @@ Hold Shift and drag to lasso bytes in any lens. Press `?` for all shortcuts, and
 ## Tests
 
 ```
-npm test            # analysis and layout
-npm start           # then, in another terminal:
-npm run test:e2e    # drives the app in Chrome; set CHROME if it is not at /usr/bin/google-chrome
+npm test               # 229 unit tests: analysis, formats, CTF, malware, carving, editing, reports, companion
+npm start              # then, in another terminal:
+npm run test:e2e       # 30 browser journeys in Chrome; set CHROME if it is not at /usr/bin/google-chrome
+npm run test:tools     # the companion's adapters against the real tools in Docker (add -- --ghidra)
 ```
 
 On Windows, point `CHROME` at Chrome first, for example in Git Bash: `export CHROME="C:/Program Files/Google/Chrome/Application/chrome.exe"`.
+
+Two browser journeys are intermittent on some machines and are being investigated rather than hidden: the drawing check in the Map lens (about one run in twenty, only when three journeys run in parallel), and listening, which can fail to start or stop at once when Space is pressed within a moment of a file finishing analysis.
 
 ## Code
 

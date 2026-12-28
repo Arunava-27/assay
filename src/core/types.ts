@@ -39,7 +39,7 @@ export interface Finding {
   id: string; title: string; detail: string; start: number; end: number; action: Action; label?: string;
   confidence: Confidence; method: string; evidence: string; part?: string /* the Part this finding is about */;
 }
-export interface Module { name: string; status: "done" | "failed"; millis: number; note?: string }
+export interface Module { name: string; status: "done" | "failed" | "skipped"; millis: number; note?: string }
 export interface Analysis {
   format: string; entropy: number; blocks: Uint8Array /* entropy*31.875 per 64 B */; kinds: Uint8Array /* kind per 64 B */;
   regions: Region[]; parts: Part[]; findings: Finding[]; modules: Module[]; millis: number; nested?: Nested[]; intel?: { indicators: Indicator[] };

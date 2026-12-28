@@ -287,6 +287,21 @@ const tests = {
     await edits.getByRole("button", { name: "Back to the original" }).click(); await heading(p).filter({ hasText: /^comment\.png$/ }).waitFor();
     await inspector(p).getByRole("region", { name: "Provenance" }).getByText(sha(png)).waitFor();
   },
+  "next steps follow from the findings, and the report carries the evidence": async (p) => {
+    await give(p, "suspicious.exe", readFileSync(new URL("./corpus/suspicious.exe", import.meta.url))); await heading(p).filter({ hasText: "suspicious.exe" }).waitFor(); await ready(p);
+    const next = p.getByRole("region", { name: "Next steps" });
+    await next.getByRole("button", { name: /^Disassemble the entry point/ }).click();
+    await inspector(p).getByRole("tab", { name: "Code", selected: true }).waitFor();
+    await next.getByRole("button", { name: /^Turn the indicators into YARA rules/ }).click(); await inspector(p).getByRole("tab", { name: "Rules", selected: true }).waitFor();
+    await p.keyboard.press("Control+k"); await p.keyboard.type("Save a report");
+    const [d] = await Promise.all([p.waitForEvent("download"), p.keyboard.press("Enter")]), md = readFileSync(await d.path(), "utf8");
+    assert.equal(d.suggestedFilename(), "suspicious.exe.assay.md");
+    for (const h of ["## Findings", "## Indicators", "## Provenance", "## History", "## Next steps", "## How it was analysed"]) assert.ok(md.includes(h), h);
+    assert.match(md, /Decoding search: skipped \(not text\)/);
+    await p.keyboard.press("Control+k"); await p.keyboard.type("Save a report as JSON");
+    const [j] = await Promise.all([p.waitForEvent("download"), p.keyboard.press("Enter")]), json = JSON.parse(readFileSync(await j.path(), "utf8"));
+    assert.equal(json.file.format, "Windows executable"); assert.ok(json.findings.some((f) => f.title === "May inject code into other processes"));
+  },
   "a file opened after another starts at its own row width": async (p) => {
     const buf = Buffer.alloc(1500); for (let i = 0; i < 1500; i++) buf[i] = (i * 7919) % 251;
     await give(p, "small.bin", buf); await heading(p).filter({ hasText: "small.bin" }).waitFor(); await ready(p);

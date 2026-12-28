@@ -7,12 +7,14 @@ import { findAll, isHexPattern, parsePattern, type Op } from "./core/decode";
 import { derive, deriveSync, explain, type Derivation } from "./core/derive";
 import type { Lens } from "./core/layout";
 import { diff, type Diff } from "./core/diff";
+import { suggest } from "./core/next";
+import { reportJson, reportMarkdown, type ReportInput } from "./core/report";
 import { applyPatches, fromPatchFile, repairs, replaceAll, toPatchFile, type Patch } from "./core/patch";
 import { sameBytes, type Hashes } from "./core/hash";
 import { Jobs, type Port } from "./core/jobs";
 import { repeatedBlocks } from "./core/repeats";
 import { findPeriod } from "./core/stats";
-import { extractable, type Analysis, type Codec, type Finding, type Part, type Region } from "./core/types";
+import { type Analysis, type Codec, type Finding, type Part, type Region } from "./core/types";
 import type { ColorMode } from "./gl/scope";
 
 export const MAX_FILE = 64 * 1024 * 1024;
@@ -319,20 +321,21 @@ export function listen() {
   try { audio.play(s.bytes.subarray(start, end), Math.max(3000, Math.min(192000, rate)), (b) => set({ playAt: start + Math.floor(b) }), () => set({ playing: null, playAt: -1 })); set({ playing: { start, end, rate } }); }
   catch { say("This browser could not start audio.", true); }
 }
-export function save(kind: "bytes" | "report") {
+export function save(kind: "bytes" | "report" | "json") {
   const s = current(), r = scope(), a = s?.analysis;
   if (!s) return;
-  const line = (x: { start: number; end: number }) => `${hex(x.start, 6)} to ${hex(x.end, 6)}`, all = get().specimens, chain: Specimen[] = [];
+  if (kind === "bytes") return download(s.bytes.slice(r.start, r.end) as BlobPart, `${s.name}.${r.start.toString(16)}-${r.end.toString(16)}.bin`);
+  const all = get().specimens, chain: Specimen[] = [];
   for (let x: Specimen | undefined = s; x; x = all.find((y) => y.id === x!.parent)) chain.unshift(x);
   const origin = (x: Specimen) => { const up = all.find((y) => y.id === x.parent); return up && x.from ? `Made from ${up.name} by ${explain(x.from)}.` : "Opened from disk."; };
-  const body: BlobPart = kind === "bytes" ? (s.bytes.slice(r.start, r.end) as BlobPart) : [
-    `# ${s.name}`, "", `${s.bytes.length.toLocaleString("en")} bytes. ${a?.format ?? "Not analysed"}.${a ? ` ${a.entropy.toFixed(2)} bits per byte.` : ""}`, ...(s.hashes ? [`MD5 ${s.hashes.md5}`, `SHA-1 ${s.hashes.sha1}`, `SHA-256 ${s.hashes.sha256}`, `CRC-32 ${s.hashes.crc32}`] : ["Hashes not computed yet"]),
-    "", "## Provenance", ...chain.map((x) => `- ${x.name}: ${origin(x)} SHA-256 ${x.hashes?.sha256 ?? "not computed yet"}`),
-    "", "## Findings", ...(a?.findings.map((f) => `- ${line(f)}: ${f.title}. ${f.detail}. ${f.confidence[0].toUpperCase() + f.confidence.slice(1)} confidence, by ${f.method.toLowerCase()}: ${f.evidence}${extractable(f) ? " Can be opened as a layer." : ""}`) ?? []),
-    "", "## Analysis", ...(a?.modules.map((m) => `- ${m.name}: ${m.status === "done" ? "done" : `failed (${m.note})`} in ${Math.round(m.millis)} ms`) ?? [`- ${s.status === "stopped" ? "Stopped before it finished" : s.error ?? "Not finished"}`]),
-    "", "## Material", ...(a?.regions.map((x) => `- ${line(x)}: ${x.kind}, ${x.entropy.toFixed(2)} bits per byte`) ?? []), "", "## Marks", ...get().marks.map((m) => `- ${line(m)}: ${m.name}`), "",
-  ].join("\n");
-  download(body, kind === "bytes" ? `${s.name}.${r.start.toString(16)}-${r.end.toString(16)}.bin` : `${s.name}.assay.md`);
+  const cmp = get().compare, other = cmp?.self === s.id ? all.find((x) => x.id === cmp.other) : undefined;
+  const input: ReportInput = {
+    name: s.name, size: s.bytes.length, hashes: s.hashes, analysis: a, chain: chain.map((x) => ({ name: x.name, how: origin(x), sha256: x.hashes?.sha256 })), marks: get().marks,
+    history: get().history, next: a ? suggest(a) : [], edits: s.from?.op === "patch" ? s.from.patches : [], created: Date.now(),
+    compare: other && cmp ? `Compared with ${other.name}: ${cmp.diff.same ? "identical" : `${cmp.diff.changed.toLocaleString("en")} bytes differ in ${cmp.diff.runs.length} places`}.` : undefined,
+  };
+  download(kind === "json" ? reportJson(input) : reportMarkdown(input), `${s.name}.assay.${kind === "json" ? "json" : "md"}`);
+  log(`Saved a report on ${s.name}`);
 }
 function download(body: BlobPart, name: string) {
   const url = URL.createObjectURL(new Blob([body])), el = document.createElement("a");
