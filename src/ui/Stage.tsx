@@ -6,7 +6,7 @@ import { CUBE, LENSES, TRACE_Y, type Lens } from "../core/layout";
 import type { Region } from "../core/types";
 import { Scope, type ColorMode } from "../gl/scope";
 import { CLASS_COLOR, CLASS_NAME, KIND_COLOR, RAMP_ENTROPY, RAMP_VALUE } from "../palette";
-import { clear, detectRows, listen, regionAt, resetView, scope as range, select, selectMask, setRows, useCurrent, useStore } from "../store";
+import { clear, detectRows, listen, regionAt, resetView, restudy, scope as range, select, selectMask, setRows, stopStudy, useCurrent, useStore } from "../store";
 import { Icon, IconBtn, Swatch } from "./bits";
 
 const set = useStore.setState;
@@ -121,8 +121,8 @@ export function Stage() {
       {tip && spec && <Loupe {...tip} bytes={spec.bytes} />}
       <Top />
       <AnimatePresence>{hints && !fail && <motion.p key={lens} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0, transition: { delay: 0.25 } }} exit={{ opacity: 0, transition: { duration: 0.1 } }} className="pointer-events-none absolute inset-x-4 bottom-[58px] text-center text-[12.5px] text-mute max-sm:hidden" style={{ textShadow: "0 0 8px #0c0d0f, 0 0 3px #0c0d0f" }}>{ABOUT[lens]}{stride > 1 ? ` Large file: 1 in ${stride} bytes drawn.` : ""}</motion.p>}</AnimatePresence>
-      {spec?.status === "reading" && <div role="status" className="absolute right-3 top-14 flex items-center gap-2 rounded-[4px] border border-line bg-panel px-2.5 py-1.5 text-[12px]"><i className="size-1.5 animate-pulse rounded-full bg-bone" />Studying {size(spec.bytes.length)}</div>}
-      {spec?.status === "error" && <div role="alert" className="absolute right-3 top-14 max-w-72 rounded-[4px] border border-bad/50 bg-panel px-3 py-2 text-[12px] text-bone">The analysis stopped, so there are no findings. You can still explore the bytes. <span className="text-mute">{spec.error}</span></div>}
+      {spec?.status === "reading" && <div role="status" className="absolute right-3 top-14 flex items-center gap-2 rounded-[4px] border border-line bg-panel py-1 pl-2.5 pr-1 text-[12px]"><i className="size-1.5 animate-pulse rounded-full bg-bone" />Studying {size(spec.bytes.length)}{spec.stage && <span className="text-mute">{spec.stage}</span>}<button className="btn !h-6 !px-2 text-[11.5px]" aria-label="Stop the analysis" title="Stop the analysis. The bytes stay open." onClick={() => stopStudy(spec.id)}>Stop</button></div>}
+      {(spec?.status === "error" || spec?.status === "stopped") && <div role="alert" className="absolute right-3 top-14 flex max-w-72 flex-col items-start gap-2 rounded-[4px] border border-bad/50 bg-panel px-3 py-2 text-[12px] text-bone"><span>{spec.status === "stopped" ? "You stopped the analysis, so there are no findings yet. You can still explore the bytes." : <>The analysis failed, so there are no findings. You can still explore the bytes. <span className="text-mute">{spec.error}</span></>}</span><button className="btn !h-6 !px-2 text-[11.5px]" onClick={() => restudy(spec.id)}>Study again</button></div>}
       {fail && <div role="alert" className="absolute inset-0 grid place-items-center bg-base p-8"><div className="max-w-sm"><h2 className="mb-1 text-[16px] font-semibold text-bone">The workspace cannot draw</h2><p className="text-mute">{fail}</p></div></div>}
       <Dock />
     </section>

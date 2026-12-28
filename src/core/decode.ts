@@ -48,6 +48,9 @@ export function guessXor(b: Uint8Array, from: number, to: number, maxLen = 32): 
   return null;
 }
 
+/** A key as it reads best: quoted text when every byte is printable, hex otherwise. */
+export const keyText = (k: number[]) => (k.every((x) => x >= 32 && x < 127) ? `“${String.fromCharCode(...k)}”` : k.map((x) => x.toString(16).padStart(2, "0")).join(" "));
+
 export type Op = "xor" | "add" | "rol" | "not";
 /** Must stay in step with treat() in the vertex shader, which previews the same operation. */
 export function applyOp(v: number, op: Op, k: number): number {

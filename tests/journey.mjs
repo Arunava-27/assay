@@ -1,5 +1,7 @@
 /** Drives the built app in Chrome the way a person would. Run `npm start` first, then `npm run test:e2e`. */
 import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { chromium } from "playwright-core";
 const URL_ = process.env.ASSAY_URL ?? "http://127.0.0.1:4173/";
 const b = await chromium.launch({ executablePath: process.env.CHROME ?? "/usr/bin/google-chrome", args: ["--enable-gpu", "--use-angle=gl", "--ignore-gpu-blocklist", "--autoplay-policy=no-user-gesture-required"] });
@@ -8,6 +10,7 @@ const ready = (p) => p.getByText("Studying").first().waitFor({ state: "hidden" }
 const settled = (p) => p.waitForFunction(() => window.__scope && !window.__scope.moving && window.__scope.plan);
 const open = async (p, name) => { await p.keyboard.press("Control+o"); await p.getByRole("button", { name }).click(); await ready(p); await settled(p); };
 const finding = (p, title) => p.getByRole("complementary", { name: "Findings and structure" }).locator(".row", { hasText: title });
+const give = async (p, name, buffer) => { await p.keyboard.press("Control+o"); await p.getByTestId("file").setInputFiles({ name, mimeType: "application/octet-stream", buffer }); };
 
 const tests = {
   "every buried layer opens, and an encrypted one is unlocked": async (p) => {
@@ -74,10 +77,56 @@ const tests = {
     }
     const g = await p.evaluate(() => { const s = window.__scope; return [s.plan.n, s.plan.bytes.length]; }); assert.deepEqual(g, [1500, 1500]);
   },
+  "layers record where they came from, with hashes": async (p) => {
+    const sha = (b) => createHash("sha256").update(b).digest("hex"), fw = readFileSync(new URL("../public/specimens/kestrel-fw.bin", import.meta.url));
+    const prov = () => inspector(p).getByRole("region", { name: "Provenance" });
+    await prov().getByText(sha(fw)).waitFor();
+    await finding(p, "gzip stream").getByRole("button", { name: "Decompress" }).click(); await heading(p).filter({ hasText: "rootfs.bin" }).waitFor(); await ready(p);
+    await prov().getByText(/^gzip decompression of bytes 0x20000 to 0x[0-9A-F]+$/).waitFor();
+    const [d] = await Promise.all([p.waitForEvent("download"), p.getByRole("button", { name: "Save these bytes" }).click()]);
+    await prov().getByText(sha(readFileSync(await d.path()))).waitFor();
+    await p.keyboard.press("Control+k"); await p.keyboard.type("Save a report");
+    const [r] = await Promise.all([p.waitForEvent("download"), p.keyboard.press("Enter")]), report = readFileSync(await r.path(), "utf8");
+    assert.match(report, /Made from kestrel-fw\.bin by gzip decompression of bytes 0x20000 to 0x[0-9A-F]+/);
+    assert.ok(report.includes(`SHA-256 ${sha(fw)}`), "the report names the parent's hash");
+    await prov().getByRole("button", { name: "kestrel-fw.bin" }).click();
+    await heading(p).filter({ hasText: "Source of rootfs.bin" }).waitFor();
+    assert.match(await inspector(p).locator("p.mono").first().textContent(), /^0x20000 to /);
+  },
+  "findings carry their evidence": async (p) => {
+    const row = finding(p, "PNG image");
+    await row.getByRole("img", { name: "High confidence" }).waitFor();
+    await row.locator("button").first().click(); await row.getByText("All 3 chunk checksums match.").waitFor();
+  },
+  "a long analysis can be stopped and run again": async (p) => {
+    await give(p, "noise.bin", randomBytes(24 << 20));
+    await p.getByRole("status").filter({ hasText: "Studying 24.0 MB" }).waitFor();
+    await p.getByRole("button", { name: "Stop the analysis" }).click();
+    await p.getByRole("alert").filter({ hasText: "You stopped the analysis" }).waitFor();
+    await p.getByRole("button", { name: "Study again" }).click();
+    await p.getByRole("button", { name: "Stop the analysis" }).waitFor(); await ready(p);
+    await heading(p).filter({ hasText: "noise.bin" }).waitFor(); assert.equal(await inspector(p).locator("p.mono").first().textContent(), "Compressed or encrypted");
+  },
+  "a file opened after another starts at its own row width": async (p) => {
+    const buf = Buffer.alloc(1500); for (let i = 0; i < 1500; i++) buf[i] = (i * 7919) % 251;
+    await give(p, "small.bin", buf); await heading(p).filter({ hasText: "small.bin" }).waitFor(); await ready(p);
+    await p.keyboard.press("3"); assert.equal(await p.getByLabel("Row width in bytes").inputValue(), "32");
+  },
+  "two different files of the same size both open": async (p) => {
+    const a = Buffer.alloc(1 << 20, 7), c = Buffer.from(a); c[1] = 9;
+    await give(p, "first.bin", a); await heading(p).filter({ hasText: "first.bin" }).waitFor(); await ready(p);
+    await give(p, "second.bin", c); await heading(p).filter({ hasText: "second.bin" }).waitFor({ timeout: 4000 });
+    await p.getByRole("button", { name: "Close first.bin" }).waitFor();
+  },
   "search, stepping, marks and settings survive a reload": async (p) => {
-    await p.keyboard.press("Control+k"); await p.keyboard.type("frequency_khz"); await p.keyboard.press("Enter");
+    const fw = readFileSync(new URL("../public/specimens/kestrel-fw.bin", import.meta.url)), first = fw.indexOf("frequency_khz"), second = fw.indexOf("frequency_khz", first + 1);
+    const cur = () => p.evaluate(() => document.querySelector("[aria-label=Bytes] .bg-bone")?.dataset.at);
+    // Keys pressed while the palette fades out must reach the workspace, not the closing search box.
+    await p.keyboard.press("Control+k"); await p.keyboard.type("frequency_khz"); await p.keyboard.press("Enter"); await p.keyboard.press("n");
     await heading(p).filter({ hasText: "“frequency_khz”" }).waitFor(); await p.getByText("150 matches").waitFor();
-    const cur = () => p.evaluate(() => document.querySelector("[aria-label=Bytes] .bg-bone")?.dataset.at), a = await cur(); await p.keyboard.press("n"); await p.waitForTimeout(80); assert.ok(+(await cur()) > +a);
+    await p.getByRole("dialog", { name: "Search and commands" }).waitFor({ state: "detached" });
+    await p.waitForFunction((at) => document.querySelector("[aria-label=Bytes] .bg-bone")?.dataset.at === String(at), second, { timeout: 3000 });
+    await p.keyboard.press("N"); await p.waitForFunction((at) => document.querySelector("[aria-label=Bytes] .bg-bone")?.dataset.at === String(at), first, { timeout: 3000 }); assert.equal(await cur(), String(first));
     await p.keyboard.press("m"); await p.getByLabel("Mark name").fill("radio table"); await p.getByLabel("Mark name").blur();
     await p.keyboard.press("4"); await p.reload(); await ready(p);
     assert.equal(await p.getByLabel("Mark name").inputValue(), "radio table");

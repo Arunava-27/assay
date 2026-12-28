@@ -34,6 +34,13 @@ The app opens on a made-up firmware image with nine layers buried in it.
 | 3 | Rows: bytes in reading order at any width | Finding raw images and record tables |
 | 4 | Trace: value against position | Audio, counters, padding |
 
+## Evidence and provenance
+
+- Every finding shows how sure it is (high, medium or low), the method that found it, and the evidence. Select a finding to read its evidence. High means verified against the bytes, such as matching checksums.
+- Parsers check what they can: PNG chunk checksums, ZIP end records, WAV and SQLite sizes, ELF sections, BMP pixel data. A damaged or cut-short file is still recognised, and gets its own finding saying what is wrong.
+- Each layer records the operation that made it, and its SHA-256. Under the inspector's Provenance heading, the parent's name takes you to the exact bytes it came from. The report lists the whole chain.
+- A long analysis shows its progress and can be stopped. Stopping leaves the bytes open, and Study again restarts it.
+
 Hold Shift and drag to lasso bytes in any lens. Press `?` for all shortcuts, and `Ctrl+K` to find text, hex (`de ad ?? ef`), offsets and commands.
 
 ## Tests
@@ -44,9 +51,14 @@ npm start           # then, in another terminal:
 npm run test:e2e    # drives the app in Chrome; set CHROME if it is not at /usr/bin/google-chrome
 ```
 
+On Windows, point `CHROME` at Chrome first, for example in Git Bash: `export CHROME="C:/Program Files/Google/Chrome/Application/chrome.exe"`.
+
 ## Code
 
-- `src/core`: analysis with no interface code. Material detection, format parsers, key recovery, layouts.
+- `src/core`: analysis with no interface code. Material detection, format parsers and their checks, key recovery, layouts.
+  - `derive.ts`: every way of making a layer from its parent. A layer can always be rebuilt from its record.
+  - `jobs.ts`: runs analyses on a worker one at a time, and cancels by replacing the worker.
+  - `hash.ts`: SHA-256 and CRC-32, written out so they work without a secure context.
 - `src/gl`: the particle renderer. The shader and `core/layout.ts` compute the same positions, and a test checks they agree.
 - `src/ui`, `src/store.ts`: interface and state.
 - `scripts/make_specimens.py`: rebuilds the samples (needs Go, numpy and Pillow).
@@ -57,4 +69,5 @@ npm run test:e2e    # drives the app in Chrome; set CHROME if it is not at /usr/
 - Material labels are statistical guesses. Machine code detection knows x86-64 and ARM64.
 - Key recovery handles repeating XOR keys up to 32 bytes over mostly plain text. It does not break real encryption.
 - Formats parsed: ELF, PE, PNG, JPEG, BMP, WAV, ZIP, gzip, SQLite, WebAssembly.
-- Marks and settings are remembered. Open files are not, so reopen them after a reload.
+- Marks and settings are remembered. Open files are not, so reopen them after a reload. Marks are saved under the file's SHA-256, so marks made before version 2 do not carry over.
+- Confidence is a judgement from fixed rules, not a probability.

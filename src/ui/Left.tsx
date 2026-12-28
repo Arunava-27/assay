@@ -1,10 +1,11 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useMemo, useState, type ReactNode } from "react";
 import { KIND_NAME, hex, size } from "../core/analyse";
+import { verb } from "../core/derive";
 import type { Part } from "../core/types";
 import { KIND_COLOR } from "../palette";
 import { activate, close, decompress, editMarks, run, select, selectPart, useCurrent, useStore, type Side, type Specimen } from "../store";
-import { Icon, Swatch, Tabs } from "./bits";
+import { Icon, Swatch, Tabs, Trust } from "./bits";
 
 const focus = (r: { start: number; end: number } | null) => useStore.setState({ focus: r ? [r.start, r.end] : null });
 const over = (r: { start: number; end: number }) => ({ onMouseEnter: () => focus(r), onMouseLeave: () => focus(null), onFocus: () => focus(r), onBlur: () => focus(null) });
@@ -14,7 +15,7 @@ function Tree({ parent, depth }: { parent?: string; depth: number }) {
   return <>{all.filter((s) => s.parent === parent).map((s: Specimen) => (
     <motion.div key={s.id} initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }}>
       <div className="row group flex h-8 items-center rounded-[4px] pr-1" data-on={s.id === active}>
-        <button onClick={() => activate(s.id)} className="flex h-full min-w-0 flex-1 items-center gap-2 pl-2 text-left" style={{ paddingLeft: 8 + depth * 14 }}>{depth > 0 && <span aria-hidden className="-mr-0.5 h-2.5 w-2 shrink-0 -translate-y-1 border-b border-l border-edge" />}<span className="truncate font-medium">{s.name}</span><span className="ml-auto shrink-0 text-[11.5px] text-mute">{s.how ?? size(s.bytes.length)}</span></button>
+        <button onClick={() => activate(s.id)} className="flex h-full min-w-0 flex-1 items-center gap-2 pl-2 text-left" style={{ paddingLeft: 8 + depth * 14 }}>{depth > 0 && <span aria-hidden className="-mr-0.5 h-2.5 w-2 shrink-0 -translate-y-1 border-b border-l border-edge" />}<span className="truncate font-medium">{s.name}</span><span className="ml-auto shrink-0 text-[11.5px] text-mute">{s.from ? verb(s.from) : size(s.bytes.length)}</span></button>
         <button aria-label={`Close ${s.name}`} onClick={() => close(s.id)} className="ml-1 grid size-6 place-items-center rounded text-mute opacity-0 hover:text-bone focus-visible:opacity-100 group-hover:opacity-100"><Icon n="close" s={11} /></button>
       </div><Tree parent={s.id} depth={depth + 1} />
     </motion.div>))}</>;
@@ -46,11 +47,12 @@ export function Left() {
       <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
         {spec?.status === "reading" && [70, 52, 64, 45].map((w, i) => <div key={i} className="m-2 h-3 animate-pulse rounded-[2px] bg-lift" style={{ width: `${w}%`, animationDelay: `${i * 90}ms` }} />)}
         {a && side === "findings" && <>
-          <AnimatePresence initial>{finds.map((f, i) => (
-            <motion.div key={spec.id + f.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0, transition: { delay: Math.min(0.5, i * 0.045) } }} className="row group relative rounded-[4px]" data-on={sel?.start === f.start && sel.end === f.end} {...over(f)}>
-              <button onClick={() => select(f.start, f.end, f.title, true)} className="block w-full px-2 py-2 text-left"><span className="block pr-24 font-medium text-bone">{f.title}</span><span className="block text-[12px] leading-snug text-mute">{f.detail}</span></button>
+          {a.modules.some((m) => m.status === "failed") && <p role="alert" className="m-1 mb-2 rounded-[4px] border border-bad/50 px-2.5 py-2 text-[12px] text-bone">Part of the analysis failed, so some findings may be missing. <span className="text-mute">{a.modules.filter((m) => m.status === "failed").map((m) => `${m.name}: ${m.note}`).join(". ")}</span></p>}
+          <AnimatePresence initial>{finds.map((f, i) => { const on = sel?.start === f.start && sel.end === f.end; return (
+            <motion.div key={spec.id + f.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0, transition: { delay: Math.min(0.5, i * 0.045) } }} className="row group relative rounded-[4px]" data-on={on} {...over(f)}>
+              <button onClick={() => select(f.start, f.end, f.title, true)} className="block w-full px-2 py-2 text-left"><span className="flex items-start gap-2 pr-24 font-medium text-bone"><span className="mt-[5px] flex"><Trust c={f.confidence} why={`${f.method}: ${f.evidence}`} /></span><span>{f.title}</span></span><span className="block text-[12px] leading-snug text-mute">{f.detail}</span>{on && <span className="mt-1 block text-[11.5px] leading-snug text-faint">{f.method}. {f.evidence}</span>}</button>
               {f.label && <button onClick={() => run(f)} className="absolute right-2 top-1.5 h-6 rounded-[4px] border border-edge bg-panel px-2 text-[11.5px] font-medium text-bone transition-colors hover:border-bone hover:bg-bone hover:text-[#14150f]">{f.label}</button>}
-            </motion.div>))}</AnimatePresence>
+            </motion.div>); })}</AnimatePresence>
           {!finds.length && <Empty>{q ? `Nothing matches “${raw}”.` : a.parts.length ? `Recognised as ${a.parts[0].name}. No hidden layers were found. Its parts are under Structure.` : "Nothing recognised. Try the Cube lens: its shape often says what the data is."}</Empty>}</>}
         {a && side === "structure" && <>
           {parts.map((p) => <Node key={p.id} p={p} depth={0} q={q} />)}

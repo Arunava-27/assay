@@ -33,3 +33,9 @@ export function Grip({ axis, onMove, label, className = "" }: { axis: "x" | "y";
     <div className={`bg-mute opacity-0 transition-opacity group-hover:opacity-60 group-active:opacity-100 ${axis === "x" ? "mx-auto h-full w-px" : "mt-[3px] h-px w-full"}`} /></div>;
 }
 export const Swatch = ({ c }: { c: string }) => <i className="inline-block size-2 shrink-0 rounded-[1px]" style={{ background: c }} />;
+const LEVEL = { high: 3, medium: 2, low: 1 } as const;
+/** How sure a finding is, as a three-step meter. The reason is in the tooltip. */
+export function Trust({ c, why }: { c: keyof typeof LEVEL; why: string }) {
+  const name = `${c[0].toUpperCase()}${c.slice(1)} confidence`;
+  return <span role="img" aria-label={name} title={`${name}. ${why}`} className="inline-flex h-[9px] shrink-0 items-end gap-[2px]">{[1, 2, 3].map((i) => <i key={i} className={`w-[3px] rounded-[1px] ${i <= LEVEL[c] ? "bg-bone" : "bg-edge"}`} style={{ height: 2 + i * 2.33 }} />)}</span>;
+}

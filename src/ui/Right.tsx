@@ -1,9 +1,10 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { hex, size } from "../core/analyse";
 import { applyOp, guessXor, strings, transform, type Op } from "../core/decode";
+import { explain } from "../core/derive";
 import { entropyOf, histogram } from "../core/stats";
 import { CLASS_COLOR } from "../palette";
-import { addMark, cut, decode64, decompress, peel, save, scope, say, select, step, useCurrent, useStore, type Tab } from "../store";
+import { activate, addMark, cut, decode64, decompress, peel, save, scope, say, select, step, useCurrent, useStore, type Tab } from "../store";
 import { IconBtn, Tabs } from "./bits";
 
 const set = useStore.setState;
@@ -39,7 +40,7 @@ export function Right() {
     <div className="flex h-full flex-col">
       <div className="shrink-0 p-3">
         <div className="flex items-start gap-1"><div className="min-w-0 flex-1"><h2 className="truncate text-[15px] font-semibold text-bone">{sel?.name ?? spec.name}</h2>
-          <p className="mono truncate text-mute">{sel ? `${hex(sel.start)} to ${hex(sel.end)}` : spec.analysis?.format ?? "Studying"}</p></div>
+          <p className="mono truncate text-mute">{sel ? `${hex(sel.start)} to ${hex(sel.end)}` : spec.analysis?.format ?? (spec.status === "reading" ? "Studying" : spec.status === "stopped" ? "Not analysed" : "Analysis failed")}</p></div>
           {sel?.hits && <><IconBtn n="prev" label="Previous match" keys="Shift+N" onClick={() => step(-1)} /><IconBtn n="next" label="Next match" keys="N" onClick={() => step(1)} /></>}
           <IconBtn n="mark" label="Mark the selection" keys="M" disabled={!sel} onClick={addMark} /><IconBtn n="cut" label="Open the selection as its own layer" keys="O" disabled={!sel} onClick={() => cut(r.start, r.end, `${sel!.name} at ${hex(r.start)}`)} /><IconBtn n="save" label="Save these bytes" onClick={() => save("bytes")} /></div>
         <dl className="my-3 grid grid-cols-3 gap-3 [&_dd]:text-[17px] [&_dd]:font-medium [&_dd]:text-bone [&_dt]:text-[12px] [&_dt]:text-mute"><div><dt>Size</dt><dd>{size(read.n)}</dd></div><div><dt>Bits per byte</dt><dd data-testid="entropy">{read.e.toFixed(2)}</dd></div><div><dt>Readable</dt><dd data-testid="readable">{Math.round(read.print * 100)}%</dd></div></dl>
@@ -47,11 +48,23 @@ export function Right() {
         <p className="mt-1.5 text-[12px]">{say8(read.e)}</p>
         <Picture />
         {fields.length > 0 && <dl className="mt-2.5 grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5 border-t border-line pt-2.5 text-[12px]">{fields.map((f) => <div key={f.name} className="contents"><dt className="text-mute">{f.name}</dt><dd className="truncate text-right text-bone">{f.at !== undefined ? <button className="underline decoration-edge underline-offset-3 hover:decoration-bone" onClick={() => select(f.at!, f.at! + (f.size ?? 1), f.name, true)}>{f.value}</button> : f.value}</dd></div>)}</dl>}
+        {!sel && <Provenance />}
       </div>
       <div className="border-t border-line"><Tabs<Tab> label="Inspect" value={tab} onChange={(v) => set({ tab: v })} items={[["hex", "Bytes"], ["strings", "Strings"], ["treat", "Treat"]]} /></div>
       <div className="min-h-0 flex-1">{tab === "hex" ? <Hex key={spec.id} /> : tab === "strings" ? <Strings key={spec.id} /> : <TreatPanel />}</div>
     </div>
   );
+}
+
+/** Where this layer came from, and its hash: enough to rebuild it and to show it was not changed. */
+function Provenance() {
+  const spec = useCurrent()!, parent = useStore((s) => s.specimens.find((x) => x.id === spec.parent));
+  const back = () => { if (!parent || !spec.from) return; activate(parent.id); select(spec.from.start, spec.from.end, `Source of ${spec.name}`, true); };
+  const copy = () => { if (spec.sha256) navigator.clipboard?.writeText(spec.sha256).then(() => say("Copied the SHA-256"), () => say("This browser would not allow copying.", true)); };
+  return <section aria-label="Provenance" className="mt-2.5 border-t border-line pt-2.5 text-[12px]">
+    {parent && spec.from && <p className="mb-1.5 text-mute">Made from <button className="text-bone underline decoration-edge underline-offset-3 hover:decoration-bone" onClick={back} title="Show the bytes this was made from">{parent.name}</button> by <span className="text-ink">{explain(spec.from)}</span></p>}
+    <div className="flex items-baseline gap-3"><span className="shrink-0 text-mute">SHA-256</span>{spec.sha256 ? <button onClick={copy} title="Copy" className="mono min-w-0 break-all text-left leading-[1.5] text-ink hover:text-bone">{spec.sha256}</button> : <span className="text-faint">Working it out</span>}</div>
+  </section>;
 }
 
 /** Images the browser can decode are shown as they are meant to look. */

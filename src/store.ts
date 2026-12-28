@@ -1,14 +1,18 @@
 import { create } from "zustand";
 import * as audio from "./audio";
 import { hex, size } from "./core/analyse";
-import { findAll, fromBase64, inflate, parsePattern, transform, type Op } from "./core/decode";
+import { findAll, parsePattern, type Op } from "./core/decode";
+import { derive, explain, type Derivation } from "./core/derive";
 import type { Lens } from "./core/layout";
+import { sameBytes } from "./core/hash";
+import { Jobs, type Port } from "./core/jobs";
 import { findPeriod } from "./core/stats";
-import type { Analysis, Finding, Part, Region } from "./core/types";
+import { extractable, type Analysis, type Finding, type Part, type Region } from "./core/types";
 import type { ColorMode } from "./gl/scope";
 
 export const MAX_FILE = 64 * 1024 * 1024;
-export interface Specimen { id: string; name: string; bytes: Uint8Array; parent?: string; how?: string; status: "reading" | "ready" | "error"; analysis?: Analysis; error?: string; print: string }
+/** An open file or a layer made from one. A layer's bytes are always derive(parent's bytes, from). */
+export interface Specimen { id: string; name: string; bytes: Uint8Array; parent?: string; from?: Derivation; status: "reading" | "ready" | "error" | "stopped"; stage?: string; sha256?: string; analysis?: Analysis; error?: string }
 export interface Selection { start: number; end: number; count: number; name: string; mask?: Uint8Array; hits?: number[] }
 export interface Mark { id: string; name: string; start: number; end: number }
 export interface Treat { op: Op; key: number[] }
@@ -44,19 +48,27 @@ export const useCurrent = () => useStore((s) => s.specimens.find((x) => x.id ===
 let toastTimer = 0;
 export function say(text: string, bad = false) { set({ toast: { text, bad, tick: performance.now() } }); clearTimeout(toastTimer); toastTimer = window.setTimeout(() => set({ toast: null }), bad ? 6000 : 2600); }
 
-const fingerprint = (b: Uint8Array) => { let h = 2166136261; const step = Math.max(1, Math.floor(b.length / 65536)); for (let i = 0; i < b.length; i += step) h = Math.imul(h ^ b[i], 16777619); return `${b.length}-${(h >>> 0).toString(16)}`; };
-let worker: Worker | null = null, serial = 0;
-function study(id: string, bytes: Uint8Array) {
-  if (!worker) {
-    worker = new Worker(new URL("./core/worker.ts", import.meta.url), { type: "module" });
-    worker.onmessage = (e: MessageEvent<{ id: string; analysis?: Analysis; error?: string }>) => {
-      const { id, analysis, error } = e.data;
-      set((s) => ({ specimens: s.specimens.map((x) => (x.id === id ? { ...x, analysis, error, status: error ? "error" : "ready" } : x)) }));
-      if (analysis && get().active === id) fitRows(analysis, bytes.length);
-    };
+type Job = { id: string; bytes: Uint8Array };
+type Msg = { id: string; stage?: string; sha256?: string; analysis?: Analysis; error?: string };
+const patch = (id: string, p: Partial<Specimen>) => set((s) => ({ specimens: s.specimens.map((x) => (x.id === id ? { ...x, ...p } : x)) }));
+const marksKey = (sha: string) => "assay.marks." + sha;
+const readMarks = (sha: string): Mark[] => { try { return JSON.parse(localStorage.getItem(marksKey(sha)) ?? "[]"); } catch { return []; } };
+const jobs = new Jobs<Job, Msg>(() => new Worker(new URL("./core/worker.ts", import.meta.url), { type: "module" }) as unknown as Port<Msg>, (m) => !!(m.analysis || m.error), (m) => {
+  if (m.stage) patch(m.id, { stage: m.stage });
+  if (m.sha256) {
+    patch(m.id, { sha256: m.sha256 });
+    // Marks made before the hash arrived are kept, and saved now that the file has a name to save them under.
+    if (get().active === m.id) { const kept = readMarks(m.sha256), made = get().marks.filter((x) => !kept.some((k) => k.id === x.id)); set({ marks: [...kept, ...made] }); if (made.length) store(marksKey(m.sha256), get().marks); }
   }
-  worker.postMessage({ id, bytes });
-}
+  if (m.analysis || m.error) {
+    patch(m.id, { analysis: m.analysis, error: m.error, status: m.error ? "error" : "ready", stage: undefined });
+    const s = get().specimens.find((x) => x.id === m.id);
+    if (m.analysis && s && get().active === m.id) fitRows(m.analysis, s.bytes.length);
+  }
+});
+let serial = 0;
+export function stopStudy(id: string) { if (jobs.cancel(id)) patch(id, { status: "stopped", stage: undefined }); }
+export function restudy(id: string) { const s = get().specimens.find((x) => x.id === id); if (s) { patch(id, { status: "reading", error: undefined, analysis: undefined }); jobs.add({ id, bytes: s.bytes }); } }
 /** Start each file at a row width that suits it: a bitmap's own stride, or the width the bytes line up at. */
 function fitRows(a: Analysis, n: number) {
   const px = a.format === "BMP image" ? a.parts[0].children?.find((c) => c.name === "Pixels") : undefined, w = px?.note?.match(/^\d+/);
@@ -65,22 +77,21 @@ function fitRows(a: Analysis, n: number) {
   set({ width: f?.action.do === "rows" ? f.action.width : n < 4096 ? 32 : 256, lead: 0, fold: true, bgr: false, phase: 0 });
 }
 
-export function open(name: string, bytes: Uint8Array, parent?: string, how?: string) {
+export function open(name: string, bytes: Uint8Array, parent?: string, from?: Derivation) {
   if (!bytes.length) return say(`${name} is empty, so there is nothing to show.`, true);
   if (bytes.length > MAX_FILE) return say(`${name} is ${size(bytes.length)}. Assay opens files up to ${size(MAX_FILE)}.`, true);
-  const print = fingerprint(bytes), same = get().specimens.find((s) => s.print === print && s.parent === parent);
+  const same = get().specimens.find((s) => s.parent === parent && sameBytes(s.bytes, bytes));
   if (same) return activate(same.id);
-  const s: Specimen = { id: `s${serial++}`, name, bytes, parent, how, status: "reading", print };
+  const s: Specimen = { id: `s${serial++}`, name, bytes, parent, from, status: "reading" };
   set((o) => ({ specimens: [...o.specimens, s] }));
   activate(s.id);
-  study(s.id, bytes);
+  jobs.add({ id: s.id, bytes });
 }
 export function activate(id: string) {
   const s = get().specimens.find((x) => x.id === id);
   if (!s) return;
   stopAudio();
-  let marks: Mark[] = [];
-  try { marks = JSON.parse(localStorage.getItem("assay.marks." + s.print) ?? "[]"); } catch { /* no marks */ }
+  const marks = s.sha256 ? readMarks(s.sha256) : [];
   set({ active: id, selection: null, treat: null, focus: null, hover: -1, cursor: 0, marks, picker: false });
   if (s.analysis) fitRows(s.analysis, s.bytes.length);
 }
@@ -88,6 +99,7 @@ export function close(id: string) {
   const { specimens, active } = get(), gone = new Set([id]);
   for (const s of specimens) if (s.parent && gone.has(s.parent)) gone.add(s.id);
   const left = specimens.filter((s) => !gone.has(s.id)), up = specimens.find((s) => s.id === id)?.parent;
+  for (const g of gone) jobs.cancel(g);
   set({ specimens: left });
   if (active && gone.has(active)) { const next = left.find((s) => s.id === up) ?? left.at(-1); if (next) activate(next.id); else { stopAudio(); set({ active: null, selection: null, treat: null, picker: true }); } }
 }
@@ -145,21 +157,16 @@ export function step(dir: 1 | -1) {
 }
 
 export const scope = (s: State = get()) => { const c = current(s), sel = s.selection; return { start: sel?.start ?? 0, end: sel?.end ?? c?.bytes.length ?? 0, whole: !sel, split: !!sel?.mask }; };
-export async function decompress(start: number, end: number, format: "gzip" | "deflate" | "deflate-raw", name?: string) {
+/** Every new layer goes through derive(), so its record can always rebuild it from its parent. */
+async function spawn(name: string, d: Derivation) {
   const s = current();
   if (!s) return;
-  try { open(name ?? `${format === "gzip" ? "gzip" : "deflate"} at ${hex(start)}`, await inflate(s.bytes.subarray(start, end), format), s.id, "Decompressed"); }
-  catch (e) { say(e instanceof Error ? e.message : String(e), true); }
+  try { open(name, await derive(s.bytes, d), s.id, d); } catch (e) { say(e instanceof Error ? e.message : String(e), true); }
 }
-export function decode64(start: number, end: number) {
-  const s = current();
-  if (s) try { open(`base64 at ${hex(start)}`, fromBase64(s.bytes.subarray(start, end)), s.id, "Decoded"); } catch (e) { say(e instanceof Error ? e.message : String(e), true); }
-}
-export function cut(start: number, end: number, name: string) { const s = current(); if (s) open(name, s.bytes.slice(start, end), s.id, "Cut out"); }
-export function peel() {
-  const s = current(), { treat } = get(), r = scope();
-  if (s && treat) open(`treated at ${hex(r.start)}`, transform(s.bytes, r.start, r.end, treat.op, treat.key), s.id, treat.op === "xor" ? "Unlocked" : "Treated");
-}
+export const decompress = (start: number, end: number, format: "gzip" | "deflate" | "deflate-raw", name?: string) => spawn(name ?? `${format === "gzip" ? "gzip" : "deflate"} at ${hex(start)}`, { op: "inflate", format, start, end });
+export const decode64 = (start: number, end: number) => spawn(`base64 at ${hex(start)}`, { op: "base64", start, end });
+export const cut = (start: number, end: number, name: string) => spawn(name, { op: "cut", start, end });
+export function peel() { const { treat } = get(), r = scope(); if (treat) void spawn(`treated at ${hex(r.start)}`, { op: "treat", treat: treat.op, key: treat.key, start: r.start, end: r.end }); }
 export function setRows(width: number, start?: number) { const w = Math.max(1, Math.min(8192, Math.round(width) || 1)); set((s) => ({ width: w, lead: start === undefined ? s.lead % w : (w - (start % w)) % w, fold: start === undefined ? s.fold : !start, phase: 0 })); }
 export function detectRows() {
   const s = current(), r = scope();
@@ -172,8 +179,8 @@ export function run(f: Finding) {
   const a = f.action, s = current();
   if (!s) return;
   if (a.do === "inflate") { const name = s.analysis?.parts.find((p) => p.start === f.start)?.note; return void decompress(f.start, f.end, a.format, name); }
-  if (a.do === "base64") return decode64(f.start, f.end);
-  if (a.do === "open") return cut(f.start, f.end, f.title);
+  if (a.do === "base64") return void decode64(f.start, f.end);
+  if (a.do === "open") return void cut(f.start, f.end, f.title);
   if (a.do === "listen") { stopAudio(); select(f.start, f.end, f.title, true); return listen(); }
   if (a.do === "rows") { setRows(a.width, f.start); set({ lens: "rows", color: a.picture ? (a.width % 3 === 0 || a.bgr ? "pixels" : "value") : get().color, bgr: !!a.bgr }); select(f.start, f.end, f.title, true); return; }
   select(f.start, f.end, f.title, true);
@@ -185,9 +192,9 @@ export function addMark() {
   const { selection: s, marks } = get(), c = current();
   if (!s || !c) return say("Select some bytes first, then mark them.", true);
   const next = [...marks, { id: crypto.randomUUID?.() ?? String(performance.now()), name: s.name, start: s.start, end: s.end }];
-  set({ marks: next, side: "marks", leftOpen: narrow ? get().leftOpen : true }); store("assay.marks." + c.print, next); say("Marked");
+  set({ marks: next, side: "marks", leftOpen: narrow ? get().leftOpen : true }); if (c.sha256) store(marksKey(c.sha256), next); say("Marked");
 }
-export function editMarks(next: Mark[]) { const c = current(); set({ marks: next }); if (c) store("assay.marks." + c.print, next); }
+export function editMarks(next: Mark[]) { const c = current(); set({ marks: next }); if (c?.sha256) store(marksKey(c.sha256), next); }
 
 export function stopAudio() { audio.stop(); set({ playing: null, playAt: -1 }); }
 export function listen() {
@@ -202,8 +209,16 @@ export function listen() {
 export function save(kind: "bytes" | "report") {
   const s = current(), r = scope(), a = s?.analysis;
   if (!s) return;
-  const line = (x: { start: number; end: number }) => `${hex(x.start, 6)} to ${hex(x.end, 6)}`;
-  const body: BlobPart = kind === "bytes" ? (s.bytes.slice(r.start, r.end) as BlobPart) : [`# ${s.name}`, "", `${s.bytes.length.toLocaleString("en")} bytes. ${a?.format}. ${a?.entropy.toFixed(2)} bits per byte.`, "", "## Findings", ...(a?.findings.map((f) => `- ${line(f)}: ${f.title}. ${f.detail}`) ?? []), "", "## Material", ...(a?.regions.map((x) => `- ${line(x)}: ${x.kind}, ${x.entropy.toFixed(2)} bits per byte`) ?? []), "", "## Marks", ...get().marks.map((m) => `- ${line(m)}: ${m.name}`), ""].join("\n");
+  const line = (x: { start: number; end: number }) => `${hex(x.start, 6)} to ${hex(x.end, 6)}`, all = get().specimens, chain: Specimen[] = [];
+  for (let x: Specimen | undefined = s; x; x = all.find((y) => y.id === x!.parent)) chain.unshift(x);
+  const origin = (x: Specimen) => { const up = all.find((y) => y.id === x.parent); return up && x.from ? `Made from ${up.name} by ${explain(x.from)}.` : "Opened from disk."; };
+  const body: BlobPart = kind === "bytes" ? (s.bytes.slice(r.start, r.end) as BlobPart) : [
+    `# ${s.name}`, "", `${s.bytes.length.toLocaleString("en")} bytes. ${a?.format ?? "Not analysed"}.${a ? ` ${a.entropy.toFixed(2)} bits per byte.` : ""}`, `SHA-256 ${s.sha256 ?? "not computed yet"}`,
+    "", "## Provenance", ...chain.map((x) => `- ${x.name}: ${origin(x)} SHA-256 ${x.sha256 ?? "not computed yet"}`),
+    "", "## Findings", ...(a?.findings.map((f) => `- ${line(f)}: ${f.title}. ${f.detail}. ${f.confidence[0].toUpperCase() + f.confidence.slice(1)} confidence, by ${f.method.toLowerCase()}: ${f.evidence}${extractable(f) ? " Can be opened as a layer." : ""}`) ?? []),
+    "", "## Analysis", ...(a?.modules.map((m) => `- ${m.name}: ${m.status === "done" ? "done" : `failed (${m.note})`} in ${Math.round(m.millis)} ms`) ?? [`- ${s.status === "stopped" ? "Stopped before it finished" : s.error ?? "Not finished"}`]),
+    "", "## Material", ...(a?.regions.map((x) => `- ${line(x)}: ${x.kind}, ${x.entropy.toFixed(2)} bits per byte`) ?? []), "", "## Marks", ...get().marks.map((m) => `- ${line(m)}: ${m.name}`), "",
+  ].join("\n");
   const url = URL.createObjectURL(new Blob([body])), el = document.createElement("a");
   el.href = url; el.download = kind === "bytes" ? `${s.name}.${r.start.toString(16)}-${r.end.toString(16)}.bin` : `${s.name}.assay.md`; el.click();
   setTimeout(() => URL.revokeObjectURL(url), 2000);

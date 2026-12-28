@@ -2,12 +2,22 @@ export const KINDS = ["padding", "text", "encoded", "code", "dense", "signal", "
 export type Kind = (typeof KINDS)[number];
 export interface Region { start: number; end: number; kind: Kind; entropy: number }
 export interface Field { name: string; value: string; at?: number; size?: number }
+/** What a parser could verify about a structure: checksums, declared sizes, end markers. */
+export interface Check { ok: boolean; text: string }
 /** A named span: a file format element, or something carved out of unknown bytes. */
-export interface Part { id: string; name: string; start: number; end: number; note?: string; fields?: Field[]; children?: Part[]; inflate?: "gzip" | "deflate" | "deflate-raw" }
+export interface Part { id: string; name: string; start: number; end: number; note?: string; fields?: Field[]; children?: Part[]; inflate?: "gzip" | "deflate" | "deflate-raw"; check?: Check }
 export type Action = { do: "xor"; key: number[] } | { do: "inflate"; format: "gzip" | "deflate" | "deflate-raw" } | { do: "base64" } | { do: "rows"; width: number; picture?: boolean; bgr?: boolean } | { do: "open" } | { do: "listen" } | { do: "none" };
-export interface Finding { id: string; title: string; detail: string; start: number; end: number; action: Action; label?: string }
+/** High: verified against the bytes, such as matching checksums. Medium: consistent, but not cross-checked. Low: a weak statistical hint. */
+export type Confidence = "high" | "medium" | "low";
+export interface Finding {
+  id: string; title: string; detail: string; start: number; end: number; action: Action; label?: string;
+  confidence: Confidence; method: string; evidence: string; part?: string /* the Part this finding is about */;
+}
+export interface Module { name: string; status: "done" | "failed"; millis: number; note?: string }
 export interface Analysis {
   format: string; entropy: number; blocks: Uint8Array /* entropy*31.875 per 64 B */; kinds: Uint8Array /* kind per 64 B */;
-  regions: Region[]; parts: Part[]; findings: Finding[]; millis: number;
+  regions: Region[]; parts: Part[]; findings: Finding[]; modules: Module[]; millis: number;
 }
 export const BLOCK = 64;
+/** Whether running a finding's action produces a new layer. */
+export const extractable = (f: Finding) => ["xor", "inflate", "base64", "open"].includes(f.action.do);
