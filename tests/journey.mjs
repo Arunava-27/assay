@@ -1,7 +1,9 @@
 /** Drives the built app in Chrome the way a person would. Run `npm start` first, then `npm run test:e2e`. */
 import assert from "node:assert/strict";
 import { createCipheriv, createHash, randomBytes } from "node:crypto";
+import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { gzipSync, unzipSync } from "fflate";
 import { chromium } from "playwright-core";
 const URL_ = process.env.ASSAY_URL ?? "http://127.0.0.1:4173/";
@@ -232,6 +234,20 @@ const tests = {
     await inspector(p).getByText("1 rule matched").waitFor(); await inspector(p).getByRole("button", { name: /^\$u at 0x/ }).first().click();
     await heading(p).filter({ hasText: "relay: $u" }).waitFor();
   },
+  "the lab: companion tools, and a sandbox report matched to the file": async (p) => {
+    await give(p, "suspicious.exe", readFileSync(new URL("./corpus/suspicious.exe", import.meta.url))); await heading(p).filter({ hasText: "suspicious.exe" }).waitFor(); await ready(p);
+    const left = p.getByRole("complementary", { name: "Findings and structure" });
+    await left.getByRole("tab", { name: "Lab" }).click();
+    await left.getByLabel("Companion address").fill("http://127.0.0.1:7399"); await left.getByLabel("Companion token").fill("e2e-token");
+    await left.getByRole("button", { name: "Connect" }).click();
+    await left.getByRole("button", { name: "Run capa" }).click();
+    await left.getByRole("button", { name: /inject thread.*T1055/ }).click(); await heading(p).filter({ hasText: "inject thread" }).waitFor();
+    assert.match(await inspector(p).locator("p.mono").first().textContent(), /^0x400 to /);
+    await left.getByRole("button", { name: "Run FLOSS" }).click(); await left.getByText("http://second.stage.example/x").waitFor();
+    await p.getByTestId("sandbox-report").setInputFiles(fileURLToPath(new URL("./corpus/sandbox-report.json", import.meta.url)));
+    await left.getByText("This report is for this file.").waitFor(); await left.getByText("whoami.exe").first().waitFor();
+    await left.getByText("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\updater").waitFor(); await left.getByText("T1547.001").waitFor();
+  },
   "a file opened after another starts at its own row width": async (p) => {
     const buf = Buffer.alloc(1500); for (let i = 0; i < 1500; i++) buf[i] = (i * 7919) % 251;
     await give(p, "small.bin", buf); await heading(p).filter({ hasText: "small.bin" }).waitFor(); await ready(p);
@@ -286,6 +302,9 @@ const tests = {
     await p.getByRole("button", { name: "Inspector panel" }).click(); await heading(p).waitFor();
   },
 };
+// A companion with stand-in tools, for the lab test. It only listens on 127.0.0.1.
+const stub = (t) => JSON.stringify(["node", fileURLToPath(new URL("./stubs/tool.mjs", import.meta.url)), t]);
+const companion = spawn(process.execPath, [fileURLToPath(new URL("../companion/assay-companion.mjs", import.meta.url))], { env: { ...process.env, ASSAY_PORT: "7399", ASSAY_TOKEN: "e2e-token", ASSAY_TOOL_CAPA: stub("capa"), ASSAY_TOOL_FLOSS: stub("floss"), ASSAY_TOOL_RADARE2: stub("r2") }, stdio: "ignore" });
 let bad = 0;
 const only = process.argv[2], list = Object.entries(tests).filter(([n]) => !only || n.includes(only));
 const one = async ([name, run]) => {
@@ -296,4 +315,4 @@ const one = async ([name, run]) => {
   await c.close();
 };
 for (let i = 0; i < list.length; i += 3) await Promise.all(list.slice(i, i + 3).map(one));
-await b.close(); console.log(bad ? `${bad} failed` : `${list.length} passed`); process.exit(bad ? 1 : 0);
+companion.kill(); await b.close(); console.log(bad ? `${bad} failed` : `${list.length} passed`); process.exit(bad ? 1 : 0);

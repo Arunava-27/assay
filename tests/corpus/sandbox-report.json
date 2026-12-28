@@ -1,0 +1,107 @@
+{
+ "info": {
+  "id": 42,
+  "started": "2026-11-01 12:00:00",
+  "ended": "2026-11-01 12:02:00",
+  "machine": {
+   "name": "win10-analysis"
+  }
+ },
+ "target": {
+  "file": {
+   "name": "suspicious.exe",
+   "sha256": "42140d6753abe8f7431bb84681fe62b81e9d772ba594dc82065b5830155c7e10"
+  }
+ },
+ "behavior": {
+  "processes": [
+   {
+    "process_id": 1200,
+    "process_name": "suspicious.exe",
+    "parent_id": 900,
+    "first_seen": "2026-11-01 12:00:01,100",
+    "module_path": "C:\\Users\\Public\\suspicious.exe"
+   },
+   {
+    "process_id": 1300,
+    "process_name": "cmd.exe",
+    "parent_id": 1200,
+    "first_seen": "2026-11-01 12:00:03,250",
+    "module_path": "C:\\Windows\\System32\\cmd.exe"
+   },
+   {
+    "process_id": 1310,
+    "process_name": "whoami.exe",
+    "parent_id": 1300,
+    "first_seen": "2026-11-01 12:00:03,900",
+    "module_path": "C:\\Windows\\System32\\whoami.exe"
+   }
+  ],
+  "summary": {
+   "write_files": [
+    "C:\\Users\\Public\\svchost.exe"
+   ],
+   "delete_files": [
+    "C:\\Users\\Public\\suspicious.exe"
+   ],
+   "write_keys": [
+    "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\updater"
+   ],
+   "executed_commands": [
+    "cmd.exe /c whoami"
+   ],
+   "mutexes": [
+    "Global\\kestrel-relay"
+   ]
+  }
+ },
+ "network": {
+  "dns": [
+   {
+    "request": "update.kestrel-relay.example",
+    "type": "A",
+    "answers": [
+     {
+      "data": "10.13.37.7",
+      "type": "A"
+     }
+    ]
+   }
+  ],
+  "http": [
+   {
+    "method": "GET",
+    "host": "update.kestrel-relay.example",
+    "uri": "/payload.bin",
+    "port": 80
+   }
+  ],
+  "tcp": [
+   {
+    "src": "192.168.56.10",
+    "sport": 49712,
+    "dst": "10.13.37.7",
+    "dport": 80,
+    "time": 2.4
+   }
+  ]
+ },
+ "signatures": [
+  {
+   "name": "persistence_autorun",
+   "description": "Installs itself for autorun at Windows startup",
+   "severity": 3,
+   "ttp": [
+    {
+     "ttp": "T1547.001"
+    }
+   ]
+  },
+  {
+   "name": "network_http",
+   "description": "Makes HTTP requests",
+   "severity": 2,
+   "ttp": []
+  }
+ ]
+}

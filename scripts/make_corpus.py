@@ -332,6 +332,25 @@ noise = bytes((i * 2654435761 >> 13) & 255 for i in range(0x1800))
 files["packed.exe"] = build_pe([("UPX0", 0x1000, b"", 0xE0000080), ("UPX1", 0x11000, noise, 0xE0000040), (".rdata", 0x13000, b"", 0x40000040)], 0x11800,
     imports=[("KERNEL32.DLL", ["LoadLibraryA", "GetProcAddress", "VirtualProtect", "ExitProcess"])])
 
+# A behaviour report in the shape CAPE writes, for the sandbox viewer. Made up: no sample was run.
+import json
+files["sandbox-report.json"] = json.dumps({
+    "info": {"id": 42, "started": "2026-11-01 12:00:00", "ended": "2026-11-01 12:02:00", "machine": {"name": "win10-analysis"}},
+    "target": {"file": {"name": "suspicious.exe", "sha256": hashlib.sha256(files["suspicious.exe"]).hexdigest()}},
+    "behavior": {
+        "processes": [
+            {"process_id": 1200, "process_name": "suspicious.exe", "parent_id": 900, "first_seen": "2026-11-01 12:00:01,100", "module_path": "C:\\Users\\Public\\suspicious.exe"},
+            {"process_id": 1300, "process_name": "cmd.exe", "parent_id": 1200, "first_seen": "2026-11-01 12:00:03,250", "module_path": "C:\\Windows\\System32\\cmd.exe"},
+            {"process_id": 1310, "process_name": "whoami.exe", "parent_id": 1300, "first_seen": "2026-11-01 12:00:03,900", "module_path": "C:\\Windows\\System32\\whoami.exe"}],
+        "summary": {"write_files": ["C:\\Users\\Public\\svchost.exe"], "delete_files": ["C:\\Users\\Public\\suspicious.exe"],
+                    "write_keys": ["HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\updater"], "executed_commands": ["cmd.exe /c whoami"], "mutexes": ["Global\\kestrel-relay"]}},
+    "network": {"dns": [{"request": "update.kestrel-relay.example", "type": "A", "answers": [{"data": "10.13.37.7", "type": "A"}]}],
+                "http": [{"method": "GET", "host": "update.kestrel-relay.example", "uri": "/payload.bin", "port": 80}],
+                "tcp": [{"src": "192.168.56.10", "sport": 49712, "dst": "10.13.37.7", "dport": 80, "time": 2.4}]},
+    "signatures": [{"name": "persistence_autorun", "description": "Installs itself for autorun at Windows startup", "severity": 3, "ttp": [{"ttp": "T1547.001"}]},
+                   {"name": "network_http", "description": "Makes HTTP requests", "severity": 2, "ttp": []}],
+}, indent=1).encode()
+
 # Damaged, nested, appended and polyglot
 files["cut.gif"] = files["image.gif"][:len(files["image.gif"]) // 2]
 files["cut.pcap"] = files["capture.pcap"][:-40]

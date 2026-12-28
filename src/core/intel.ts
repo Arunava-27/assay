@@ -53,8 +53,8 @@ export function capabilities(b: Uint8Array, prog: Program, add: Add, at: Part) {
     if (!groups.length || hits.some((h) => !h.length)) continue;
     let found = "";
     if (rule.text) { text ??= new TextDecoder("latin1").decode(b); const m = text.match(rule.text); if (!m) continue; found = ` The string “${m[0]}” is at ${hex(m.index!)}.`; }
-    add({ title: rule.title, detail: `ATT&CK ${rule.technique} (${rule.name}). Imports show what a program can do, not that it does it.`, start: at.start, end: at.end, action: { do: "none" },
-      confidence: rule.low ? "low" : "medium", method: "Imports and strings", evidence: `It imports ${[...new Set(hits.flat())].join(", ")}.${found}${rule.low ? " Many ordinary programs do this too." : ""}`, part: at.id });
+    add({ title: rule.title, detail: `ATT&CK ${rule.technique} (${rule.name}).`, start: at.start, end: at.end, action: { do: "none" },
+      confidence: rule.low ? "low" : "medium", method: "Imports and strings", evidence: `It imports ${[...new Set(hits.flat())].join(", ")}.${found}${rule.low ? " Many ordinary programs do this too." : ""} An import is the ability to call a function, not proof that the program calls it.`, part: at.id });
   }
 }
 

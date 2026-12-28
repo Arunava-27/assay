@@ -58,6 +58,16 @@ Assay never runs a file. Everything below is read from the bytes.
 - **Code** (inspector): disassembly from the cursor by Capstone, at program addresses where the file has them; **Entry point** jumps there. x86, x86-64, ARM, Thumb and ARM64.
 - **Rules** (inspector): YARA rules, run by YARA itself in WebAssembly against the current layer. Matches link to their offsets.
 
+## Companion and sandbox (optional)
+
+Some tools cannot run in a browser. `npm run companion` starts a small Node script, with no dependencies, that runs them on this computer for the **Lab** tab: radare2 or rizin (functions), capa (capabilities with ATT&CK and MBC), FLOSS (decoded and stack strings), Detect It Easy (packers and compilers) and Ghidra headless (functions, through `companion/ghidra/ExportFunctions.java`, with `GHIDRA_HOME` set). Install the tools you want; the Lab tab shows which it found.
+
+- It listens on 127.0.0.1 only and needs the token it prints. It answers only Assay's own pages (Origin) and only to 127.0.0.1 (Host), which stops other sites and DNS rebinding.
+- Tools start with fixed arguments and no shell. Each file is written to a new private folder and deleted before the answer is sent. Time and size are limited (`ASSAY_TIMEOUT`, 120 s).
+- It never runs the file. The tools it starts only read it.
+
+A sandbox does run files. Set `ASSAY_SANDBOX_URL` to a CAPE server in an isolated machine and the Lab tab can send the current file there, after you tick that you understand it will run. Without one, **Load a sandbox report** reads a CAPE JSON report: the process tree, files, registry, commands, mutexes, DNS, HTTP and connections, and the sandbox's signatures with their ATT&CK tags. The report is matched to the open file by SHA-256.
+
 ## CTF tools
 
 - Flag-shaped strings (a name with flag or CTF in it, or HTB, THM, DUCTF, CSAW, SECCON, then text in braces) are found in every file and layer.
@@ -97,6 +107,7 @@ On Windows, point `CHROME` at Chrome first, for example in Git Bash: `export CHR
 - `src/ui`, `src/store.ts`: interface and state.
 - `src/core/formats`: one parser per format, registered in `src/core/parse.ts`. A parser must check every field it can, because many signatures are short.
 - `scripts/make_specimens.py`: rebuilds the samples (needs Go, numpy and Pillow).
+- `companion/`: the optional companion. `tests/stubs/tool.mjs` stands in for its tools in tests, printing each tool's JSON format.
 - `scripts/make_corpus.py`: rebuilds `tests/corpus`, including two synthetic Windows programs for the malware tests (their code only returns, and no import is called), one small file per format plus damaged, nested, appended and polyglot ones (needs Pillow). It writes the same bytes on every run.
 
 ## Limits

@@ -19,7 +19,7 @@ export interface Specimen { id: string; name: string; bytes: Uint8Array; parent?
 export interface Selection { start: number; end: number; count: number; name: string; mask?: Uint8Array; hits?: number[] }
 export interface Mark { id: string; name: string; start: number; end: number }
 export interface Treat { op: Op; key: number[] }
-export type Side = "findings" | "structure" | "intel" | "marks";
+export type Side = "findings" | "structure" | "intel" | "lab" | "marks";
 export type Tab = "hex" | "values" | "strings" | "treat" | "code" | "rules";
 interface Prefs { lens: Lens; color: ColorMode; leftW: number; rightW: number; coreH: number; leftOpen: boolean; rightOpen: boolean; side: Side; tab: Tab; hints: boolean; le: boolean; radix: "hex" | "bits" }
 interface State extends Prefs {
@@ -29,7 +29,7 @@ interface State extends Prefs {
 }
 
 const KEY = "assay.prefs", narrow = typeof innerWidth !== "undefined" && innerWidth < 900;
-const defaults: Prefs = { lens: "map", color: "material", leftW: 272, rightW: 348, coreH: 104, leftOpen: true, rightOpen: true, side: "findings", tab: "hex", hints: true, le: true, radix: "hex" };
+const defaults: Prefs = { lens: "map", color: "material", leftW: 300, rightW: 348, coreH: 104, leftOpen: true, rightOpen: true, side: "findings", tab: "hex", hints: true, le: true, radix: "hex" };
 function saved(): Prefs {
   let p = defaults;
   try { p = { ...defaults, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") }; } catch { /* unreadable settings fall back to the defaults */ }

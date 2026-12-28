@@ -6,6 +6,7 @@ import type { Nested, Part } from "../core/types";
 import { KIND_COLOR } from "../palette";
 import { activate, close, editMarks, exportCarved, extract, openNested, run, select, selectPart, useCurrent, useStore, type Side, type Specimen } from "../store";
 import { Icon, Swatch, Tabs, Trust } from "./bits";
+import { Lab } from "./Lab";
 
 const focus = (r: { start: number; end: number } | null) => useStore.setState({ focus: r ? [r.start, r.end] : null });
 const over = (r: { start: number; end: number }) => ({ onMouseEnter: () => focus(r), onMouseLeave: () => focus(null), onFocus: () => focus(r), onBlur: () => focus(null) });
@@ -71,7 +72,7 @@ export function Left() {
   return (
     <div className="flex h-full flex-col">
       <div className="max-h-[34%] shrink-0 overflow-y-auto border-b border-line p-1.5"><Tree depth={0} /></div>
-      <Tabs<Side> label="Explore" value={side} onChange={(v) => useStore.setState({ side: v })} items={[["findings", <>Findings{a && <span className="text-mute">{a.findings.length}</span>}</>], ["structure", "Structure"], ["intel", <>Intel{!!a?.intel?.indicators.length && <span className="text-mute">{a.intel.indicators.length}</span>}</>], ["marks", <>Marks{marks.length > 0 && <span className="text-mute">{marks.length}</span>}</>]]} />
+      <Tabs<Side> label="Explore" value={side} onChange={(v) => useStore.setState({ side: v })} items={[["findings", <>Findings{a && <span className="text-mute">{a.findings.length}</span>}</>], ["structure", "Structure"], ["intel", <>Intel{!!a?.intel?.indicators.length && <span className="text-mute">{a.intel.indicators.length}</span>}</>], ["lab", "Lab"], ["marks", <>Marks{marks.length > 0 && <span className="text-mute">{marks.length}</span>}</>]]} />
       <div className="shrink-0 p-2 pb-1"><input className="field" value={raw} onChange={(e) => setRaw(e.target.value)} placeholder={`Filter ${side}`} aria-label={`Filter ${side}`} /></div>
       <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
         {spec?.status === "reading" && [70, 52, 64, 45].map((w, i) => <div key={i} className="m-2 h-3 animate-pulse rounded-[2px] bg-lift" style={{ width: `${w}%`, animationDelay: `${i * 90}ms` }} />)}
@@ -91,6 +92,7 @@ export function Left() {
           {regions.slice(0, 400).map((r) => <button key={r.start} {...over(r)} onClick={() => select(r.start, r.end, KIND_NAME[r.kind], true)} data-on={sel?.start === r.start && sel.end === r.end} className="row flex h-7 w-full items-center gap-2 rounded-[4px] px-2 text-left"><Swatch c={KIND_COLOR[r.kind]} /><span className="truncate">{KIND_NAME[r.kind]}</span><span className="mono ml-auto text-mute">{hex(r.start)}</span><span className="w-14 text-right text-[11.5px] text-mute">{size(r.end - r.start)}</span></button>)}
           {!parts.length && !regions.length && <Empty>Nothing matches “{raw}”.</Empty>}</>}
         {a && side === "intel" && <Intel q={q} />}
+        {spec && side === "lab" && <Lab />}
         {side === "marks" && <>{mk.map((m) => (
           <div key={m.id} className="row group flex h-9 items-center rounded-[4px] pr-1" {...over(m)}><button aria-label={`Go to ${m.name}`} onClick={() => select(m.start, m.end, m.name, true)} className="mono h-full pl-2 pr-1 text-mute hover:text-bone">{hex(m.start)}</button><input aria-label="Mark name" value={m.name} onChange={(e) => editMarks(marks.map((x) => (x.id === m.id ? { ...x, name: e.target.value } : x)))} className="h-7 min-w-0 flex-1 rounded-[3px] bg-transparent px-1.5 text-bone focus:bg-base" /><button aria-label={`Delete mark ${m.name}`} onClick={() => editMarks(marks.filter((x) => x.id !== m.id))} className="grid size-6 place-items-center text-mute opacity-0 hover:text-bone focus-visible:opacity-100 group-hover:opacity-100"><Icon n="close" s={11} /></button></div>))}
           {!mk.length && <Empty>{q ? `Nothing matches “${raw}”.` : <>Select some bytes and press <kbd>M</kbd> to keep your place. Marks are remembered for this file.</>}</Empty>}</>}
